@@ -41,6 +41,9 @@ import {
 } from './sort';
 import type {
   DbAccount,
+  DbAmazonEvidence,
+  DbAmazonEvidenceLink,
+  DbAmazonEvidenceTarget,
   DbBank,
   DbCategory,
   DbCategoryGroup,
@@ -1109,4 +1112,77 @@ export function updateReceipt(
 
 export function deleteReceipt(id: DbReceipt['id']) {
   return delete_('receipts', id);
+}
+
+export function getAmazonEvidence(id: string) {
+  return first<DbAmazonEvidence>('SELECT * FROM amazon_evidence WHERE id = ?', [
+    id,
+  ]);
+}
+
+export function getActiveAmazonEvidence() {
+  return all<DbAmazonEvidence>(
+    "SELECT * FROM amazon_evidence WHERE tombstone = 0 AND payload <> '' ORDER BY id",
+  );
+}
+
+export function upsertAmazonEvidence(row: DbAmazonEvidence) {
+  return insert('amazon_evidence', row);
+}
+
+export function deleteAmazonEvidence(id: string) {
+  return delete_('amazon_evidence', id);
+}
+
+export function getActiveAmazonEvidenceLinks(evidenceId?: string) {
+  return all<DbAmazonEvidenceLink>(
+    `SELECT * FROM amazon_evidence_links
+     WHERE tombstone = 0 AND payload <> '' ${evidenceId === undefined ? '' : 'AND evidence_id = ?'}
+     ORDER BY id`,
+    evidenceId === undefined ? [] : [evidenceId],
+  );
+}
+
+export function upsertAmazonEvidenceLink(row: DbAmazonEvidenceLink) {
+  return insert('amazon_evidence_links', row);
+}
+
+export function deleteAmazonEvidenceLink(id: string) {
+  return delete_('amazon_evidence_links', id);
+}
+
+const amazonEvidenceTargetSelect = `
+  SELECT tx.id, tx.account AS account_id, accounts.name AS account_name,
+         tx.amount, tx.date, tx.payee AS payee_id, payees.name AS payee,
+         tx.imported_payee
+  FROM v_transactions_internal_alive tx
+  JOIN accounts ON accounts.id = tx.account AND accounts.tombstone = 0
+  LEFT JOIN payees ON payees.id = tx.payee AND payees.tombstone = 0
+  WHERE tx.is_child = 0 AND tx.is_parent = 0 AND tx.parent_id IS NULL
+    AND COALESCE(tx.starting_balance_flag, 0) = 0 AND tx.transfer_id IS NULL
+    AND payees.transfer_acct IS NULL
+`;
+
+export function getAmazonEvidenceTargetsByDate(
+  startDate: string,
+  endDate: string,
+) {
+  return all<DbAmazonEvidenceTarget>(
+    `${amazonEvidenceTargetSelect} AND tx.date BETWEEN ? AND ?`,
+    [toDateRepr(startDate), toDateRepr(endDate)],
+  );
+}
+
+export async function getAmazonEvidenceTargetsById(ids: readonly string[]) {
+  const rows: DbAmazonEvidenceTarget[] = [];
+  for (let index = 0; index < ids.length; index += 100) {
+    const batch = ids.slice(index, index + 100);
+    rows.push(
+      ...(await all<DbAmazonEvidenceTarget>(
+        `${amazonEvidenceTargetSelect} AND tx.id IN (${batch.map(() => '?').join(', ')})`,
+        batch,
+      )),
+    );
+  }
+  return rows;
 }

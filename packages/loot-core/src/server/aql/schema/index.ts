@@ -241,6 +241,19 @@ export const schema = {
     updated_at: f('string'),
     tombstone: f('boolean'),
   },
+  amazon_evidence: {
+    id: f('id'),
+    source_key: f('string'),
+    payload: f('string'),
+    tombstone: f('boolean'),
+  },
+  amazon_evidence_links: {
+    id: f('id'),
+    evidence_id: f('id', { ref: 'amazon_evidence' }),
+    transaction_id: f('id', { ref: 'transactions' }),
+    payload: f('string'),
+    tombstone: f('boolean'),
+  },
 };
 
 export const schemaConfig: SchemaConfig = {

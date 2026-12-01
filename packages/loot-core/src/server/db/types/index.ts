@@ -389,3 +389,29 @@ export type DbReceipt = {
   updated_at: string;
   tombstone: 1 | 0;
 };
+
+export type DbAmazonEvidence = {
+  id: string;
+  source_key: string;
+  payload: string;
+  tombstone: 1 | 0;
+};
+
+export type DbAmazonEvidenceLink = {
+  id: string;
+  evidence_id: DbAmazonEvidence['id'];
+  transaction_id: DbTransaction['id'];
+  payload: string;
+  tombstone: 1 | 0;
+};
+
+export type DbAmazonEvidenceTarget = {
+  id: DbTransaction['id'];
+  account_id: string;
+  account_name: string;
+  amount: number;
+  date: number;
+  payee_id: string | null;
+  payee: string | null;
+  imported_payee: string | null;
+};

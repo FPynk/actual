@@ -1,3 +1,16 @@
+export type {
+  AmazonEvidence,
+  AmazonEvidenceCandidateTarget,
+  AmazonEvidenceCorrection,
+  AmazonEvidenceDraft,
+  AmazonEvidenceEntry,
+  AmazonEvidenceLink,
+  AmazonEvidenceMatch,
+  AmazonEvidenceMatchScope,
+  AmazonEvidenceProduct,
+  AmazonImportResult,
+} from '#shared/finance/amazon-evidence';
+
 export const financeMetadataVersion = 1 as const;
 
 export const financeReviewFeatures = [

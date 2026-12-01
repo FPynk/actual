@@ -55,6 +55,14 @@ import type {
   TransactionEntity,
 } from '#types/models';
 
+import {
+  deleteAmazonEvidence,
+  importAmazonEvidence,
+  linkAmazonEvidence,
+  listAmazonEvidence,
+  matchAmazonEvidence,
+  unlinkAmazonEvidence,
+} from './amazon-evidence';
 import { applyFinanceCategorization } from './categorization';
 import {
   listNativeReconciliationCandidates,
@@ -82,6 +90,12 @@ export type FinanceHandlers = {
   'finance/amazon/save-decision': typeof saveAmazonReviewDecision;
   'finance/amazon/reopen-decision': typeof reopenAmazonReviewDecision;
   'finance/amazon/apply': typeof applyAmazonReview;
+  'finance/amazon/import-evidence': typeof importAmazonEvidence;
+  'finance/amazon/list-evidence': typeof listAmazonEvidence;
+  'finance/amazon/match-evidence': typeof matchAmazonEvidence;
+  'finance/amazon/link-evidence': typeof linkAmazonEvidence;
+  'finance/amazon/unlink-evidence': typeof unlinkAmazonEvidence;
+  'finance/amazon/delete-evidence': typeof deleteAmazonEvidence;
   'finance-categorization-status': typeof getCategorizationStatus;
   'finance-categorization-models': typeof getCategorizationModels;
   'finance-categorize': typeof categorizeTransactions;
@@ -977,6 +991,24 @@ app.method(
   mutator(reopenAmazonReviewDecision),
 );
 app.method('finance/amazon/apply', mutator(undoable(applyAmazonReview)));
+app.method(
+  'finance/amazon/import-evidence',
+  mutator(undoable(importAmazonEvidence)),
+);
+app.method('finance/amazon/list-evidence', listAmazonEvidence);
+app.method('finance/amazon/match-evidence', matchAmazonEvidence);
+app.method(
+  'finance/amazon/link-evidence',
+  mutator(undoable(linkAmazonEvidence)),
+);
+app.method(
+  'finance/amazon/unlink-evidence',
+  mutator(undoable(unlinkAmazonEvidence)),
+);
+app.method(
+  'finance/amazon/delete-evidence',
+  mutator(undoable(deleteAmazonEvidence)),
+);
 app.method('finance-categorization-status', getCategorizationStatus);
 app.method('finance-categorization-models', getCategorizationModels);
 app.method('finance-categorize', categorizeTransactions);
