@@ -821,6 +821,112 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(mocks.send).toHaveBeenCalledTimes(providerCallCount);
   });
 
+  it('filters blank suggestions across pages without changing pending selections', async () => {
+    const user = userEvent.setup();
+    const transactionIds = Array.from(
+      { length: 12 },
+      (_, index) => `filter-${index + 1}`,
+    );
+    mocks.aqlQuery.mockResolvedValue({
+      data: transactionIds.map((id, index) => ({
+        account: 'account-1',
+        amount: -1234,
+        category: index === 11 ? 'groceries' : null,
+        date: '2026-08-01',
+        id,
+        imported_payee: `Filter merchant ${index + 1}`,
+      })),
+    });
+    mocks.send.mockImplementation(
+      async (
+        name: string,
+        payload: { candidates: Array<{ candidate_id: string }> },
+      ) => {
+        if (name === 'receipts/list') return [];
+        return {
+          proposals: payload.candidates.map((candidate, index) => ({
+            candidate_id: candidate.candidate_id,
+            category_id: index === 0 ? 'groceries' : null,
+            confidence: index === 0 ? 'high' : 'low',
+            explanation: 'Synthetic review suggestion.',
+          })),
+        };
+      },
+    );
+    render(
+      <AutoCategorizeModal
+        currentQuery="{}"
+        initialScope="selected"
+        onApplied={vi.fn()}
+        onCreateRule={vi.fn()}
+        selectedTransactionIds={transactionIds}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: /Include already categorized transactions/,
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Review eligible transactions' }),
+    );
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: 'I understand and want to generate suggestions for this run',
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Generate suggestions' }),
+    );
+
+    const filter = await screen.findByRole('checkbox', {
+      name: 'Show only rows with no suggested category',
+    });
+    expect(filter).not.toBeChecked();
+    expect(
+      screen.getByRole('checkbox', { name: 'Filter merchant 1' }),
+    ).toBeChecked();
+    const requestCount = mocks.send.mock.calls.length;
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(filter);
+    expect(screen.getByText('Page 1 of 2')).toBeVisible();
+    expect(
+      screen.queryByRole('checkbox', { name: 'Filter merchant 1' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('categorization-review-row')).toHaveLength(10);
+    expect(screen.getByText(/hidden by this filter: 1/)).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Apply 1 categories' }),
+    ).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(
+      screen.getByRole('checkbox', { name: 'Filter merchant 12' }),
+    ).toBeDisabled();
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Category' }),
+      'groceries',
+    );
+    expect(screen.queryByText('Page 2 of 2')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('categorization-review-row')).toHaveLength(10);
+    expect(screen.getByText(/hidden by this filter: 2/)).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Apply 2 categories' }),
+    ).toBeEnabled();
+
+    await user.click(filter);
+    expect(
+      screen.getByRole('checkbox', { name: 'Filter merchant 1' }),
+    ).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(
+      screen.getByRole('checkbox', { name: 'Filter merchant 12' }),
+    ).toBeChecked();
+    expect(mocks.send).toHaveBeenCalledTimes(requestCount);
+  });
+
   it('shows a clear model-rejection error without creating proposals', async () => {
     const user = userEvent.setup();
     mocks.send.mockResolvedValue({ error: 'provider-request-failed' });
