@@ -1,11 +1,22 @@
 // @ts-strict-ignore
-import type { ImportTransactionsResult } from '#server/accounts/app';
+import type {
+  ImportTransactionsResult,
+  SyncResponse,
+} from '#server/accounts/app';
+import type { PayeeNameNormalization } from '#server/accounts/sync';
+import type {
+  APIAutomation,
+  APICategoryCleanup,
+  APICleanupGroup,
+} from '#server/api-automations';
 import type {
   APIAccountEntity,
+  APIAccountGroupEntity,
   APICategoryEntity,
   APICategoryGroupEntity,
   APIFileEntity,
   APIPayeeEntity,
+  APIRuleEntity,
   APIScheduleEntity,
   APITagEntity,
 } from '#server/api-models';
@@ -18,7 +29,6 @@ import type {
   CategoryGroupEntity,
   ImportTransactionEntity,
   NearbyPayeeEntity,
-  NewRuleEntity,
   NoteEntity,
   PayeeEntity,
   PayeeLocationEntity,
@@ -31,6 +41,7 @@ export type ImportTransactionsOpts = {
   defaultCleared?: boolean;
   dryRun?: boolean;
   reimportDeleted?: boolean;
+  payeeNameNormalization?: PayeeNameNormalization;
 };
 
 export type ApiHandlers = {
@@ -95,6 +106,40 @@ export type ApiHandlers = {
 
   'api/budget-reset-hold': (arg: { month: string }) => Promise<void>;
 
+  'api/budget-apply-category-template': (arg: {
+    month: string;
+    categoryId: APICategoryEntity['id'];
+  }) => Promise<void>;
+
+  'api/budget-get-category-template-amount': (arg: {
+    month: string;
+    categoryId: APICategoryEntity['id'];
+  }) => Promise<number>;
+
+  'api/category-automations-get': (arg: {
+    categoryId: APICategoryEntity['id'];
+  }) => Promise<APIAutomation[]>;
+
+  'api/category-automations-set': (arg: {
+    categoryId: APICategoryEntity['id'];
+    automations: APIAutomation[];
+  }) => Promise<void>;
+
+  'api/category-automation-cleanup-get': (arg: {
+    categoryId: APICategoryEntity['id'];
+  }) => Promise<APICategoryCleanup[]>;
+
+  'api/category-automation-cleanup-set': (arg: {
+    categoryId: APICategoryEntity['id'];
+    cleanup: APICategoryCleanup[];
+  }) => Promise<void>;
+
+  'api/automation-cleanup-groups-get': () => Promise<APICleanupGroup[]>;
+
+  'api/automation-cleanup-group-create': (arg: {
+    name: string;
+  }) => Promise<APICleanupGroup['id']>;
+
   'api/transactions-export': (arg: {
     transactions: TransactionEntity[];
     categoryGroups: CategoryGroupEntity[];
@@ -131,11 +176,15 @@ export type ApiHandlers = {
     id: TransactionEntity['id'];
   }) => Promise<Awaited<ReturnType<typeof batchUpdateTransactions>>['deleted']>;
 
+  'api/transactions-merge': (arg: {
+    ids: [TransactionEntity['id'], TransactionEntity['id']];
+  }) => Promise<TransactionEntity['id']>;
+
   'api/sync': () => Promise<void>;
 
   'api/bank-sync': (arg?: {
     accountId: APIAccountEntity['id'];
-  }) => Promise<void>;
+  }) => Promise<SyncResponse>;
 
   'api/accounts-get': () => Promise<APIAccountEntity[]>;
 
@@ -163,6 +212,21 @@ export type ApiHandlers = {
     id: APIAccountEntity['id'];
     cutoff?: Date;
   }) => Promise<number>;
+
+  'api/account-groups-get': () => Promise<APIAccountGroupEntity[]>;
+
+  'api/account-group-create': (arg: {
+    group: Omit<APIAccountGroupEntity, 'id'>;
+  }) => Promise<APIAccountGroupEntity['id']>;
+
+  'api/account-group-update': (arg: {
+    id: APIAccountGroupEntity['id'];
+    fields: Partial<Omit<APIAccountGroupEntity, 'id'>>;
+  }) => Promise<void>;
+
+  'api/account-group-delete': (arg: {
+    id: APIAccountGroupEntity['id'];
+  }) => Promise<void>;
 
   'api/categories-get': (arg: {
     hidden?: boolean;
@@ -261,9 +325,11 @@ export type ApiHandlers = {
     id: APIPayeeEntity['id'];
   }) => Promise<RuleEntity[]>;
 
-  'api/rule-create': (arg: { rule: NewRuleEntity }) => Promise<RuleEntity>;
+  'api/rule-create': (arg: {
+    rule: Omit<APIRuleEntity, 'id'>;
+  }) => Promise<RuleEntity>;
 
-  'api/rule-update': (arg: { rule: RuleEntity }) => Promise<RuleEntity>;
+  'api/rule-update': (arg: { rule: APIRuleEntity }) => Promise<RuleEntity>;
 
   'api/rule-delete': (id: RuleEntity['id']) => Promise<boolean>;
 
@@ -280,6 +346,14 @@ export type ApiHandlers = {
   'api/schedule-delete': (id: string) => Promise<void>;
 
   'api/schedules-get': () => Promise<APIScheduleEntity[]>;
+
+  'api/schedule-dates-get': (arg: {
+    date: APIScheduleEntity['date'];
+    start?: string;
+    end?: string;
+    count?: number;
+  }) => Promise<string[]>;
+
   'api/get-id-by-name': (arg: {
     type: string;
     name: string;

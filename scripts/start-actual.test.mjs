@@ -6,6 +6,8 @@ import process from 'node:process';
 // eslint-disable-next-line actual/no-extraneous-dependencies -- node:test is a Node.js built-in.
 import test from 'node:test';
 
+import packageJson from '../package.json' with { type: 'json' };
+
 import {
   ActualLauncher,
   createServiceCommands,
@@ -209,9 +211,9 @@ void test('uses the committed Yarn release and one stable Actual data path', () 
   const first = persistentPaths(environment, 'win32');
   const second = persistentPaths(environment, 'win32');
   assert.equal(yarnExecutable(), process.execPath);
-  assert.match(
-    yarnReleasePath(),
-    /\.yarn[\\/]releases[\\/]yarn-4\.17\.1\.cjs$/,
+  assert.equal(
+    path.basename(yarnReleasePath()),
+    `yarn-${packageJson.packageManager.replace('yarn@', '')}.cjs`,
   );
   assert.deepEqual(first, second);
   assert.match(first.actualDataDirectory, /ActualBudgetServer$/);

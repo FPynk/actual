@@ -48,6 +48,11 @@ import { FinancialText } from '#components/FinancialText';
 import { StatusBadge } from '#components/schedules/StatusBadge';
 import { SimpleTransactionsTable } from '#components/transactions/SimpleTransactionsTable';
 import { BetweenAmountInput } from '#components/util/AmountInput';
+import { BetweenDateInput } from '#components/util/BetweenDateInput';
+import {
+  normalizeConditionRange,
+  rangeForCondition,
+} from '#components/util/betweenRange';
 import { DisplayId } from '#components/util/DisplayId';
 import { GenericInput } from '#components/util/GenericInput';
 import { useDateFormat } from '#hooks/useDateFormat';
@@ -62,6 +67,36 @@ import { disableUndo, enableUndo } from '#undo';
 import { friendlyOp, getAllocationMethods, mapField } from '#util/rule';
 
 import { FormulaActionEditor } from './FormulaActionEditor';
+
+// On narrow screens the value editor drops to its own full-width line and the
+// -/+ buttons stay on the first line, pushed to the right.
+const narrowValueStyle: CSSProperties = { order: 1, flexBasis: '100%' };
+const narrowButtonsStyle: CSSProperties = { marginLeft: 'auto' };
+
+// Keeps the split method select on the first line, truncating its label
+// instead of wrapping.
+const narrowMethodSelectStyle: CSSProperties = {
+  flex: '1 1 0',
+  minWidth: 0,
+  maxWidth: 'max-content',
+};
+
+// Minimum width of the transactions table on narrow screens, mirroring the
+// select, date and amount cell widths in SimpleTransactionsTable plus 200px per
+// flexible column. Fields the table does not render (e.g. `cleared`) are
+// ignored.
+const flexibleTableFields = [
+  'imported_payee',
+  'payee',
+  'category',
+  'account',
+  'notes',
+];
+
+function getNarrowTableMinWidth(fields: string[]) {
+  const flexCount = fields.filter(f => flexibleTableFields.includes(f)).length;
+  return 20 + 100 + 75 + flexCount * 200;
+}
 
 function updateValue(array, value, update) {
   return array.map(v => (v === value ? update() : v));
@@ -240,8 +275,8 @@ function EditorButtons({ onAdd, onDelete }) {
 function FieldError({ type }) {
   return (
     <Text
+      size="small"
       style={{
-        fontSize: 12,
         textAlign: 'center',
         color: theme.errorText,
         marginBottom: 5,
@@ -254,7 +289,10 @@ function FieldError({ type }) {
 
 function Editor({ error, style, children }) {
   return (
-    <View style={style} data-testid="editor-row">
+    <View
+      style={{ boxShadow: `inset 0 0 0 1px ${theme.tableBorder}`, ...style }}
+      data-testid="editor-row"
+    >
       <SpaceBetween gap={5} style={{ alignItems: 'center' }}>
         {children}
       </SpaceBetween>
@@ -272,6 +310,7 @@ function ConditionEditor({
   onDelete,
   onAdd,
 }) {
+  const { isNarrowWidth } = useResponsive();
   const {
     field: originalField,
     op,
@@ -281,6 +320,7 @@ function ConditionEditor({
     error,
     inputKey,
   } = condition;
+  const dateFormat = useDateFormat() || 'MM/dd/yyyy';
 
   const translatedConditions = useMemo(() => {
     const retValue = [...conditionFields];
@@ -309,6 +349,16 @@ function ConditionEditor({
       <BetweenAmountInput
         key={inputKey}
         defaultValue={value}
+        onChange={v => onChange('value', v)}
+      />
+    );
+  } else if (type === 'date' && op === 'isbetween') {
+    valueEditor = (
+      <BetweenDateInput
+        key={inputKey}
+        // Both bounds are filled in when the condition enters state
+        value={value}
+        dateFormat={dateFormat}
         onChange={v => onChange('value', v)}
       />
     );
@@ -345,9 +395,21 @@ function ConditionEditor({
       />
       <OpSelect ops={ops} value={op} type={type} onChange={onChange} />
 
-      <View style={{ flex: 1, minWidth: 80 }}>{valueEditor}</View>
+      <View
+        style={{
+          flex: 1,
+          minWidth: 80,
+          ...(isNarrowWidth && narrowValueStyle),
+        }}
+      >
+        {valueEditor}
+      </View>
 
-      <SpaceBetween direction="horizontal" gap={0}>
+      <SpaceBetween
+        direction="horizontal"
+        gap={0}
+        style={isNarrowWidth ? narrowButtonsStyle : undefined}
+      >
         <EditorButtons
           onAdd={onAdd}
           onDelete={isSchedule && field === 'date' ? null : onDelete}
@@ -486,6 +548,7 @@ function ActionEditor({
   onAdd,
 }: ActionEditorProps) {
   const { t } = useTranslation();
+  const { isNarrowWidth } = useResponsive();
   const {
     field,
     op,
@@ -530,7 +593,7 @@ function ActionEditor({
             onChange={value => onChange('field', value)}
           />
 
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, ...(isNarrowWidth && narrowValueStyle) }}>
             <View style={{ flex: 1 }}>
               {hasFormula ? (
                 <FormulaActionEditor
@@ -547,7 +610,7 @@ function ActionEditor({
                   // @ts-expect-error fix this
                   op={op}
                   // @ts-expect-error fix this
-                  value={options?.template ?? value}
+                  value={options?.template ?? value ?? ''}
                   onChange={v => onChange('value', v)}
                   numberFormatType="currency"
                   inputStyle={{ height: 30 }}
@@ -556,8 +619,8 @@ function ActionEditor({
             </View>
             {templated && (
               <Text
+                size="medium"
                 style={{
-                  ...styles.smallText,
                   color: theme.warningText,
                   marginTop: 3,
                 }}
@@ -638,35 +701,43 @@ function ActionEditor({
           <SplitAmountMethodSelect
             options={getAllocationMethodOptions(isFormulaEnabled)}
             value={options.method}
+            style={isNarrowWidth ? narrowMethodSelectStyle : undefined}
             onChange={onChange}
           />
 
-          <View
-            style={{
-              flex: 1,
-              minWidth: options.method === 'fixed-percent' ? 45 : 70,
-            }}
-          >
-            {options.method === 'formula' ? (
-              <FormulaActionEditor
-                value={options?.formula || '='}
-                onChange={v => onChange('formula', v, { formula: true })}
-              />
-            ) : options.method !== 'remainder' ? (
-              <GenericInput
-                key={inputKey}
-                // @ts-expect-error fix this
-                field={field}
-                op={op}
-                type="number"
-                numberFormatType={
-                  options.method === 'fixed-percent' ? 'percentage' : 'currency'
-                }
-                value={value}
-                onChange={v => onChange('value', v)}
-              />
-            ) : null}
-          </View>
+          {/* On wide screens the empty remainder wrapper spaces the buttons to
+              the right; on narrow screens it would only add a blank line. */}
+          {(options.method !== 'remainder' || !isNarrowWidth) && (
+            <View
+              style={{
+                flex: 1,
+                minWidth: options.method === 'fixed-percent' ? 45 : 70,
+                ...(isNarrowWidth && narrowValueStyle),
+              }}
+            >
+              {options.method === 'formula' ? (
+                <FormulaActionEditor
+                  value={options?.formula || '='}
+                  onChange={v => onChange('formula', v, { formula: true })}
+                />
+              ) : options.method !== 'remainder' ? (
+                <GenericInput
+                  key={inputKey}
+                  // @ts-expect-error fix this
+                  field={field}
+                  op={op}
+                  type="number"
+                  numberFormatType={
+                    options.method === 'fixed-percent'
+                      ? 'percentage'
+                      : 'currency'
+                  }
+                  value={value ?? ''}
+                  onChange={v => onChange('value', v)}
+                />
+              ) : null}
+            </View>
+          )}
           {options.method === 'formula' && (
             <View
               style={{
@@ -714,14 +785,14 @@ function ActionEditor({
             onChange={onChange}
           />
 
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, ...(isNarrowWidth && narrowValueStyle) }}>
             <GenericInput
               key={inputKey}
               // @ts-expect-error fix this
               field={field}
               type="string"
               op={op}
-              value={value}
+              value={value ?? ''}
               onChange={v => onChange('value', v)}
             />
           </View>
@@ -735,7 +806,13 @@ function ActionEditor({
       ) : null}
 
       {op !== 'delete-transaction' && (
-        <SpaceBetween gap={0} style={{ flexShrink: 0 }}>
+        <SpaceBetween
+          gap={0}
+          style={{
+            flexShrink: 0,
+            ...(isNarrowWidth && narrowButtonsStyle),
+          }}
+        >
           <EditorButtons
             onAdd={onAdd}
             onDelete={
@@ -931,15 +1008,9 @@ function ConditionsList({
             // tries to parse the value as a float and we had to
             // special-case isbetween. I don't know why we need that
             // behavior and we can probably get rid of `makeValue`
-            return makeValue(
-              {
-                num1: cond.value,
-                num2: cond.value,
-              },
-              { ...cond, op: value },
-            );
+            return makeValue(rangeForCondition(cond), { ...cond, op: value });
           } else if (cond.op === 'isbetween' && op !== 'isbetween') {
-            return makeValue(cond.value.num1 || 0, {
+            return makeValue(rangeForCondition(cond).num1, {
               ...cond,
               op: value,
             });
@@ -1004,6 +1075,7 @@ const getUnparsedActions = splits => getActions(splits).map(unparse);
 const conditionFields = [
   'imported_payee',
   'account',
+  'account_group',
   'category',
   'category_group',
   'date',
@@ -1015,6 +1087,7 @@ const conditionFields = [
   .concat([
     ['amount-inflow', mapField('amount', { inflow: true })],
     ['amount-outflow', mapField('amount', { outflow: true })],
+    ['cleared', mapField('cleared')],
   ]);
 
 type RuleEditorProps = {
@@ -1033,8 +1106,12 @@ export function RuleEditor({
   style,
 }: RuleEditorProps) {
   const { t } = useTranslation();
+  const { isNarrowWidth } = useResponsive();
   const [conditions, setConditions] = useState(
-    defaultRule.conditions.map(parse).map(c => ({ ...c, inputKey: uuidv4() })),
+    defaultRule.conditions
+      .map(parse)
+      .map(normalizeConditionRange)
+      .map(c => ({ ...c, inputKey: uuidv4() })),
   );
   const [actionSplits, setActionSplits] = useState(() => {
     const parsedActions = defaultRule.actions.map(parse);
@@ -1063,6 +1140,10 @@ export function RuleEditor({
 
   const isSchedule = getActions(actionSplits).some(
     action => action.op === 'link-schedule',
+  );
+  const transactionFields = getTransactionFields(
+    conditions,
+    getActions(actionSplits),
   );
 
   useEffect(() => {
@@ -1111,8 +1192,9 @@ export function RuleEditor({
 
   function addActionToSplitAfterIndex(splitIndex, actionIndex) {
     let newAction;
-    if (splitIndex && !actionSplits[splitIndex]?.actions?.length) {
-      actionSplits[splitIndex] = { id: uuidv4(), actions: [] };
+    let split = actionSplits[splitIndex];
+    if (splitIndex && !split?.actions?.length) {
+      split = { id: uuidv4(), actions: [] };
       newAction = {
         op: 'set-split-amount',
         options: { method: 'remainder', splitIndex },
@@ -1123,7 +1205,7 @@ export function RuleEditor({
       const fieldsArray =
         splitIndex === 0 ? getActionFields() : getSplitActionFields();
       let fields = fieldsArray.map(f => f[0]);
-      for (const action of actionSplits[splitIndex].actions) {
+      for (const action of split.actions) {
         fields = fields.filter(f => f !== action.field);
       }
       const field = fields[0] || 'category';
@@ -1137,10 +1219,10 @@ export function RuleEditor({
       };
     }
 
-    const actionsCopy = [...actionSplits[splitIndex].actions];
+    const actionsCopy = [...split.actions];
     actionsCopy.splice(actionIndex + 1, 0, newAction);
     const copy = [...actionSplits];
-    copy[splitIndex] = { ...actionSplits[splitIndex], actions: actionsCopy };
+    copy[splitIndex] = { ...split, actions: actionsCopy };
     setActionSplits(copy);
   }
 
@@ -1444,8 +1526,8 @@ export function RuleEditor({
                       style={{ justifyContent: 'space-between' }}
                     >
                       <Text
+                        size="medium"
                         style={{
-                          ...styles.smallText,
                           marginBottom: '10px',
                         }}
                       >
@@ -1554,15 +1636,28 @@ export function RuleEditor({
             </Button>
           </SpaceBetween>
 
-          {/* @ts-expect-error fix this */}
-          <SimpleTransactionsTable
-            transactions={transactions}
-            fields={getTransactionFields(conditions, getActions(actionSplits))}
+          <View
             style={{
-              border: '1px solid ' + theme.tableBorder,
-              borderRadius: '6px 6px 0 0',
+              flex: 1,
+              ...(isNarrowWidth && {
+                ...styles.horizontalScrollbar,
+                overflowX: 'auto',
+              }),
             }}
-          />
+          >
+            {/* @ts-expect-error fix this */}
+            <SimpleTransactionsTable
+              transactions={transactions}
+              fields={transactionFields}
+              style={{
+                border: '1px solid ' + theme.tableBorder,
+                borderRadius: '6px 6px 0 0',
+                ...(isNarrowWidth && {
+                  minWidth: getNarrowTableMinWidth(transactionFields),
+                }),
+              }}
+            />
+          </View>
 
           <SpaceBetween
             style={{

@@ -572,15 +572,11 @@ async function expectCategorizationReviewControlsDoNotOverlap(
 async function openScoreMergeTestAccount(page: Page) {
   await page.goto('/');
   await new ConfigurationPage(page).startFresh();
-  await page
-    .getByTestId('table')
-    .getByRole('button', { name: 'Add account' })
-    .click();
-  const newAccount = page.getByRole('dialog');
-  await newAccount.getByLabel('Name').fill('Score merge test');
-  await newAccount.getByLabel('Balance').fill('0');
-  await newAccount.getByRole('button', { name: 'Create', exact: true }).click();
-  return new Navigation(page).goToAccountPage('Score merge test');
+  return new Navigation(page).createAccount({
+    name: 'Score merge test',
+    balance: 0,
+    offBudget: false,
+  });
 }
 
 test('merges eligible pairs in one click at the score cutoff and can undo the batch', async ({

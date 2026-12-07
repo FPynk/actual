@@ -24,6 +24,12 @@ import {
 
 import { FinancialText } from '#components/FinancialText';
 import { useRechartsAnimation } from '#components/reports/chart-theme';
+import {
+  COMPACT_X_AXIS_FONT_SIZE,
+  COMPACT_X_AXIS_HEIGHT,
+  COMPACT_X_AXIS_TICK_SIZE,
+  hasRoomForCompactXAxis,
+} from '#components/reports/compactXAxis';
 import { Container } from '#components/reports/Container';
 import { getCustomTick } from '#components/reports/getCustomTick';
 import { numberFormatterTooltip } from '#components/reports/numberFormatter';
@@ -91,16 +97,22 @@ const CustomTooltip = ({
 
   const maxTooltipItems = 5;
 
-  const visibleItems = useMemo(() => {
-    const nonZero = items.filter(p => p.value !== 0);
-    if (!compact || nonZero.length <= maxTooltipItems) return nonZero;
+  const nonZeroItems = useMemo(() => {
+    return items.filter(p => p.value !== 0);
+  }, [items]);
 
-    const hoveredIndex = nonZero.findIndex(p => tooltip === p.name);
+  const visibleItems = useMemo(() => {
+    if (!compact || nonZeroItems.length <= maxTooltipItems) return nonZeroItems;
+
+    const hoveredIndex = nonZeroItems.findIndex(p => tooltip === p.name);
     if (hoveredIndex >= maxTooltipItems) {
-      return [...nonZero.slice(0, maxTooltipItems - 1), nonZero[hoveredIndex]];
+      return [
+        ...nonZeroItems.slice(0, maxTooltipItems - 1),
+        nonZeroItems[hoveredIndex],
+      ];
     }
-    return nonZero.slice(0, maxTooltipItems);
-  }, [compact, items, tooltip]);
+    return nonZeroItems.slice(0, maxTooltipItems);
+  }, [compact, nonZeroItems, tooltip]);
 
   if (active && items.length) {
     return (
@@ -109,6 +121,7 @@ const CustomTooltip = ({
           zIndex: 1000,
           pointerEvents: 'none',
           borderRadius: 2,
+          // oxlint-disable-next-line actual/no-color-literals
           boxShadow: '0 1px 6px rgba(0, 0, 0, .20)',
           backgroundColor: theme.menuBackground,
           color: theme.menuItemText,
@@ -139,7 +152,7 @@ const CustomTooltip = ({
                 />
               );
             })}
-            {compact && items.length > visibleItems.length && '...'}
+            {compact && nonZeroItems.length > visibleItems.length && '...'}
             <AlignedText
               left={t('Total')}
               right={
@@ -222,7 +235,9 @@ export function StackedBarGraph({
     .map(c => c[balanceTypeOp])
     .reduce((acc, cur) => (Math.abs(cur) > Math.abs(acc) ? cur : acc), 0);
 
-  const leftMargin = Math.abs(largestValue) > 1000000 ? 20 : 0;
+  // The wide margin only makes room for the Y axis labels, which are not
+  // drawn in compact (dashboard) mode, so skip it there.
+  const leftMargin = !compact && Math.abs(largestValue) > 1000000 ? 20 : 0;
 
   return (
     <Container
@@ -239,7 +254,13 @@ export function StackedBarGraph({
               width={width}
               height={height}
               data={data.intervalData}
-              margin={{ top: 0, right: 0, left: leftMargin, bottom: 10 }}
+              margin={{
+                top: 0,
+                right: 0,
+                left: leftMargin,
+                // The compact axis brings its own spacing below the bars
+                bottom: compact && hasRoomForCompactXAxis(height) ? 0 : 10,
+              }}
               style={{ cursor: pointer }}
               stackOffset="sign" //stacked by sign
             >
@@ -260,7 +281,18 @@ export function StackedBarGraph({
               )}
               <XAxis
                 dataKey="date"
-                tick={{ fill: theme.pageText }}
+                hide={compact && !hasRoomForCompactXAxis(height)}
+                {...(compact && {
+                  height: COMPACT_X_AXIS_HEIGHT,
+                  tickSize: COMPACT_X_AXIS_TICK_SIZE,
+                  tickMargin: 1,
+                  interval: 'preserveStartEnd',
+                  minTickGap: 10,
+                })}
+                tick={{
+                  fill: theme.pageText,
+                  ...(compact && { fontSize: COMPACT_X_AXIS_FONT_SIZE }),
+                }}
                 tickLine={{ stroke: theme.pageText }}
               />
               {!compact && <CartesianGrid strokeDasharray="3 3" />}
@@ -314,6 +346,8 @@ export function StackedBarGraph({
                         field: groupBy.toLowerCase(),
                         id: entry.id,
                         uncategorizedId: entry.uncategorizedId,
+                        bucketTagNames: entry.bucketTagNames,
+                        scopeTagNames: data.scopeTagNames,
                         interval,
                       })
                     }

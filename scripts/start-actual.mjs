@@ -6,6 +6,8 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import packageJson from '../package.json' with { type: 'json' };
+
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const actualUrl = 'http://127.0.0.1:5006';
 const readinessTimeoutMilliseconds = 60_000;
@@ -184,7 +186,11 @@ export function yarnExecutable() {
 }
 
 export function yarnReleasePath() {
-  return path.join(repositoryRoot, '.yarn', 'releases', 'yarn-4.17.1.cjs');
+  const version = packageJson.packageManager.match(
+    /^yarn@(\d+\.\d+\.\d+)$/,
+  )?.[1];
+  if (!version) throw new Error('package.json must pin the Yarn release.');
+  return path.join(repositoryRoot, '.yarn', 'releases', `yarn-${version}.cjs`);
 }
 
 export function persistentPaths(

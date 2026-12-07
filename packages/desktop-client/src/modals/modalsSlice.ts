@@ -1,8 +1,10 @@
 import { send } from '@actual-app/core/platform/client/connection';
+import type { ApiKey } from '@actual-app/core/server/auth/api-keys';
 import type { IntegerAmount } from '@actual-app/core/shared/util';
 import type { File } from '@actual-app/core/types/file';
 import type {
   AccountEntity,
+  AccountGroupEntity,
   BankSyncCredentialSource,
   CategoryEntity,
   CategoryGroupEntity,
@@ -25,6 +27,7 @@ import type { PayloadAction } from '@reduxjs/toolkit';
 import { accountQueries } from '#accounts';
 import { resetApp, setAppState } from '#app/appSlice';
 import type { SelectLinkedAccountsModalProps } from '#components/modals/SelectLinkedAccountsModal';
+import type { TransactionTableColumn } from '#components/transactions/table/columns';
 import { createAppAsyncThunk } from '#redux';
 import { signOut } from '#users/usersSlice';
 
@@ -54,6 +57,10 @@ export type Modal =
       };
     }
   | {
+      name: 'api-key';
+      options: { fileId: string; apiKey?: ApiKey; onChange: () => void };
+    }
+  | {
       name: 'import-transactions';
       options: {
         accountId: string;
@@ -66,10 +73,25 @@ export type Modal =
       name: 'add-account';
       options: {
         upgradingAccountId?: string;
+        accountGroupId?: AccountGroupEntity['id'];
+        offBudget?: boolean;
       };
     }
   | {
       name: 'add-local-account';
+      options?: {
+        accountGroupId?: AccountGroupEntity['id'];
+        offBudget?: boolean;
+      };
+    }
+  | {
+      name: 'new-account-group';
+    }
+  | {
+      name: 'account-groups';
+      options: {
+        accountId: AccountEntity['id'];
+      };
     }
   | {
       name: 'close-account';
@@ -134,7 +156,8 @@ export type Modal =
   | {
       name: 'simplefin-init';
       options: {
-        onSuccess: () => void;
+        onSuccess: (perBudgetFile: boolean) => void;
+        credentialSource: BankSyncCredentialSource;
       };
     }
   | {
@@ -243,6 +266,17 @@ export type Modal =
       name: 'out-of-sync-migrations';
     }
   | {
+      name: 'storage-migration-failed';
+      options: {
+        budgetId: string;
+        // What went wrong, naming the budget
+        message: string;
+        // Whether the budget could be opened on the previous storage
+        // engine instead, or null where that could not be found out
+        canKeepPreviousStorage: boolean | null;
+      };
+    }
+  | {
       name: 'files-settings';
     }
   | {
@@ -311,6 +345,13 @@ export type Modal =
       };
     }
   | {
+      name: 'account-group-autocomplete';
+      options: {
+        onSelect: (accountGroupId: string, accountGroupName: string) => void;
+        onClose?: () => void;
+      };
+    }
+  | {
       name: 'account-autocomplete';
       options: {
         onSelect: (accountId: string, accountName: string) => void;
@@ -322,7 +363,8 @@ export type Modal =
   | {
       name: 'payee-autocomplete';
       options: {
-        onSelect: (payeeId: string) => void;
+        onSelect: (payeeId: string | null) => void;
+        showNoneOption?: boolean;
         onClose?: () => void;
       };
     }
@@ -375,8 +417,12 @@ export type Modal =
         onEditNotes: (id: NoteEntity['id']) => void;
         onClose?: () => void;
         onReconcile?: () => void;
-        onToggleRunningBalance?: () => void;
-        onToggleReconciled?: () => void;
+      };
+    }
+  | {
+      name: 'all-accounts-menu';
+      options: {
+        onClose?: () => void;
       };
     }
   | {
@@ -392,8 +438,10 @@ export type Modal =
         categoryId: CategoryEntity['id'];
         onSave: (category: CategoryEntity) => void;
         onEditNotes: (id: NoteEntity['id']) => void;
-        onDelete: (categoryId: CategoryEntity['id']) => void;
-        onToggleVisibility: (categoryId: CategoryEntity['id']) => void;
+        onDelete: (
+          categoryId: CategoryEntity['id'],
+          transferCategoryId?: CategoryEntity['id'],
+        ) => void;
         onEditAutomations?: (categoryId: CategoryEntity['id']) => void;
         onClose?: () => void;
       };
@@ -424,6 +472,27 @@ export type Modal =
       };
     }
   | {
+      name: 'envelope-group-budget-menu';
+      options: {
+        groupId: CategoryGroupEntity['id'];
+        month: string;
+        onCopyLastMonthAverage: () => void;
+        onSetMonthsAverage: (numberOfMonths: number) => void;
+        onApplyBudgetTemplate: () => void;
+      };
+    }
+  | {
+      name: 'tracking-group-budget-menu';
+      options: {
+        groupId: CategoryGroupEntity['id'];
+        month: string;
+        onCopyLastMonthAverage: () => void;
+        onSetMonthsAverage: (numberOfMonths: number) => void;
+        onApplyBudgetTemplate: () => void;
+        onCopyUntilYearEnd: () => void;
+      };
+    }
+  | {
       name: 'category-group-menu';
       options: {
         groupId: CategoryGroupEntity['id'];
@@ -433,8 +502,10 @@ export type Modal =
           isIncome: CategoryGroupEntity['is_income'],
         ) => void;
         onEditNotes: (id: NoteEntity['id']) => void;
-        onDelete: (groupId: CategoryGroupEntity['id']) => void;
-        onToggleVisibility: (groupId: CategoryGroupEntity['id']) => void;
+        onDelete: (
+          groupId: CategoryGroupEntity['id'],
+          transferCategoryId?: CategoryEntity['id'],
+        ) => void;
         onClose?: () => void;
         onApplyBudgetTemplatesInGroup?: (
           categories: Array<CategoryEntity['id']>,
@@ -443,6 +514,14 @@ export type Modal =
           groupId: CategoryGroupEntity['id'],
           direction: 'asc' | 'desc',
         ) => void;
+      };
+    }
+  | {
+      name: 'tag-color';
+      options: {
+        tagName: string;
+        color: string | null;
+        onSelect: (color: string | null) => void;
       };
     }
   | {
@@ -490,6 +569,7 @@ export type Modal =
         onCarryover?: (carryover: boolean) => void;
         onTransfer?: () => void;
         onCover?: () => void;
+        onFundGoal?: (amount: IntegerAmount) => void;
       };
     }
   | {
@@ -499,17 +579,6 @@ export type Modal =
         month: string;
         onCarryover: (carryover: boolean) => void;
         onShowActivity: () => void;
-      };
-    }
-  | {
-      name: 'envelope-summary-to-budget-menu';
-      options: {
-        month: string;
-        onTransfer: () => void;
-        onCover: () => void;
-        onHoldBuffer: () => void;
-        onResetHoldBuffer: () => void;
-        onBudgetAction: (month: string, action: string, arg?: unknown) => void;
       };
     }
   | {
@@ -600,11 +669,20 @@ export type Modal =
       };
     }
   | {
+      name: 'transaction-table-columns';
+      options: {
+        columns: TransactionTableColumn[];
+        onSave: (
+          columns: TransactionTableColumn[],
+          applyToAll: boolean,
+        ) => void;
+      };
+    }
+  | {
       name: 'convert-to-schedule';
       options: {
         onConfirm: () => void;
         onCancel?: () => void;
-        isBeyondWindow?: boolean;
         daysUntilTransaction?: number;
         upcomingDays?: number;
       };
@@ -748,7 +826,7 @@ type ReplaceModalPayload = {
 };
 
 type CollapseModalPayload = {
-  rootModalName: Modal['name'];
+  rootModalName: string;
 };
 
 const modalsSlice = createSlice({

@@ -11,7 +11,9 @@ import APIList from './APIList';
 "setBudgetAmount",
 "setBudgetCarryover",
 "holdBudgetForNextMonth",
-"resetBudgetHold"
+"resetBudgetHold",
+"applyCategoryTemplate",
+"getCategoryTemplateAmount"
 ]} />
 
 <APIList title="Transactions" sections={[
@@ -20,7 +22,8 @@ import APIList from './APIList';
 "importTransactions",
 "getTransactions",
 "updateTransaction",
-"deleteTransaction"
+"deleteTransaction",
+"mergeTransactions"
 ]} />
 
 <APIList title="Accounts" sections={[
@@ -50,6 +53,17 @@ import APIList from './APIList';
 "deleteCategoryGroup"
 ]} />
 
+<APIList title="Automations" sections={[
+"Automation",
+"Cleanup role",
+"getCategoryAutomations",
+"setCategoryAutomations",
+"getCategoryAutomationCleanup",
+"setCategoryAutomationCleanup",
+"getAutomationCleanupGroups",
+"createAutomationCleanupGroup"
+]} />
+
 <APIList title="Payees" sections={[
 "Payee",
 "getPayees",
@@ -70,7 +84,6 @@ import APIList from './APIList';
 <APIList title="Rules" sections={[
 "ConditionOrAction",
 "Rule",
-"Payee rule",
 "getRules",
 "getPayeeRules",
 "createRule",
@@ -84,12 +97,27 @@ import APIList from './APIList';
 "getSchedules",
 "createSchedule",
 "updateSchedule",
-"deleteSchedule"
+"deleteSchedule",
+"getScheduleDates"
 ]} />
 
 <APIList title="Notes" sections={[
 "getNote",
 "updateNote"
+]} />
+
+<APIList title="Dashboards" sections={[
+"getDashboardPages",
+"createDashboardPage",
+"renameDashboardPage",
+"deleteDashboardPage",
+"resetDashboard",
+"getDashboardWidgets",
+"addDashboardWidget",
+"updateDashboardWidget",
+"removeDashboardWidget",
+"updateDashboard",
+"copyDashboardWidget"
 ]} />
 
 <APIList title="Misc" sections={[
@@ -108,7 +136,8 @@ import APIList from './APIList';
 "batchBudgetUpdates",
 "runQuery",
 "getIDByName",
-"getPreferences"
+"getPreferences",
+"setPreference"
 ]} />
 
 ## Types of Methods
@@ -161,6 +190,18 @@ These are types.
 #### `resetBudgetHold`
 
 <Method name="resetBudgetHold" args={[{ name: 'month', type: 'month' }]} returns="Promise<null>" />
+
+#### `applyCategoryTemplate`
+
+<Method name="applyCategoryTemplate" args={[{ name: 'month', type: 'month' }, { name: 'categoryId', type: 'id' }]} returns="Promise<null>" />
+
+Budgets the category for the month from its [budget templates](../experimental/goal-templates.md), replacing the amount already budgeted. It fails when the category has no template or one of its templates has an error.
+
+#### `getCategoryTemplateAmount`
+
+<Method name="getCategoryTemplateAmount" args={[{ name: 'month', type: 'month' }, { name: 'categoryId', type: 'id' }]} returns="Promise<amount>" />
+
+Returns the amount the category's templates would budget for the month, without budgeting it. The amount ignores how much is available to budget, so it can be higher than what `applyCategoryTemplate` budgets. It fails when the category has no template.
 
 ## Transactions
 
@@ -280,6 +321,7 @@ This method has the following optional flags (passed as the `opts` object):
 - `defaultCleared`: whether imported transactions should be marked as cleared (defaults to `true`)
 - `dryRun`: if `true`, returns what would be added/updated without actually modifying the database (defaults to `false`)
 - `reimportDeleted`: if `true`, transactions that were previously imported and then deleted will be reimported; if `false`, they will be skipped (defaults to `true` for backward compatibility — note that the [file import UI](../transactions/importing.md#avoiding-duplicate-transactions) defaults to `false`)
+- `payeeNameNormalization`: how `payee_name` is processed when creating a payee — `'title-case'` re-capitalizes each word, `'original'` keeps the name as given, apart from trimming surrounding whitespace (defaults to `'title-case'`)
 
 Example using opts:
 
@@ -313,6 +355,21 @@ Update fields of a transaction. `fields` can specify any field described in [`Tr
 <Method name="deleteTransaction" args={[{ name: 'id', type: 'id'}]} />
 
 Delete a transaction.
+
+#### `mergeTransactions`
+
+<Method name="mergeTransactions" args={[{ name: 'ids', type: 'id[]' }]} returns="Promise<id>" />
+
+Merge exactly two distinct transactions from the same account into one. Returns the id of the surviving transaction; the other one is deleted.
+
+The order of the ids does not decide which transaction survives:
+
+- an imported transaction is kept over a manually entered one
+- otherwise, the transaction with the earlier date is kept
+
+The surviving transaction keeps its own field values and fills in any empty ones from the deleted transaction. It is marked cleared if either transaction was.
+
+The merge fails if you pass the same id twice, or if the two transactions are in different accounts, have different amounts, or are transfers to different accounts.
 
 #### Examples
 
@@ -351,20 +408,6 @@ await updateTransaction(id, { category: foodCategory.id });
 #### Account
 
 <StructType fields={objects.account} />
-
-#### Account Types
-
-The account type must be one of these valid strings:
-
-- `checking`
-- `savings`
-- `credit`
-- `investment`
-- `mortgage`
-- `debt`
-- `other`
-
-The account type does not affect anything currently. It's simply extra information about the account.
 
 #### Closing Accounts
 
@@ -425,17 +468,60 @@ Gets the balance for an account. If a cutoff is given, it gives the account bala
 #### Examples
 
 ```js
-// Create a savings accounts
+// Create a savings account
 createAccount({
-  name: "Ally Savings",
-  type: "savings
-})
+  name: 'Ally Savings',
+});
 ```
 
 ```js
 // Get all accounts
 
 let accounts = await getAccounts();
+```
+
+## Account Groups
+
+### Account Group
+
+<StructType fields={objects.accountGroup} />
+
+Account groups let you organize accounts into named groups, for example "Savings" or "Credit Cards". An account can belong to at most one group, set through the `account_group_id` field on [`Account`](#account).
+
+#### Methods
+
+#### `getAccountGroups`
+
+<Method name="getAccountGroups" args={[]} returns="Promise<AccountGroup[]>" />
+
+Get all account groups. Returns an array of [`Account Group`](#account-group) objects.
+
+#### `createAccountGroup`
+
+<Method name="createAccountGroup" args={[{ name: 'group', type: 'AccountGroup' }]} returns="Promise<id>" />
+
+Create an account group. Returns the `id` of the new group.
+
+#### `updateAccountGroup`
+
+<Method name="updateAccountGroup" args={[{ name: 'id', type: 'id' }, { name: 'fields', type: 'object' }]} />
+
+Update fields of an account group. `fields` can specify the `name` field described in [`Account Group`](#account-group).
+
+#### `deleteAccountGroup`
+
+<Method name="deleteAccountGroup" args={[{ name: 'id', type: 'id' }]} />
+
+Delete an account group. Any accounts in the group are left ungrouped.
+
+#### Examples
+
+```js
+// Group two accounts under "Savings"
+
+const groupId = await createAccountGroup({ name: 'Savings' });
+await updateAccount(allySavingsId, { account_group_id: groupId });
+await updateAccount(marcusSavingsId, { account_group_id: groupId });
 ```
 
 ## Categories
@@ -532,6 +618,111 @@ Update fields of a category group. `fields` can specify any field described in [
 <Method name="deleteCategoryGroup" args={[{ name: 'id', type: 'id' }]} returns="Promise<null>" />
 
 Delete a category group.
+
+## Automations
+
+These methods read and write a category's [budget automations](../experimental/budget-automation.md) and its [end of month cleanup](../experimental/monthly-cleanup.md) role. They work on expense categories only.
+
+#### Automation
+
+An automation is an object with a `type` and the fields for that type. Amounts are integers, like every other amount in the API.
+
+| `type`          | Required fields                                                                 | Optional fields                                     |
+| --------------- | ------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `periodic`      | `amount`, `period` (`{ period: 'day' \| 'week' \| 'month' \| 'year', amount }`) | `starting` (date), `priority`                       |
+| `by`            | `amount`, `month`                                                               | `annual`, `repeat`, `priority`                      |
+| `spend`         | `amount`, `month`, `from` (month)                                               | `annual`, `repeat`, `priority`                      |
+| `schedule`      | `scheduleId`                                                                    | `full`, `adjustment`, `adjustmentType`, `priority`  |
+| `average`       | `numMonths`                                                                     | `adjustment`, `adjustmentType`, `priority`          |
+| `weeklyAverage` | `numWeeks`, `weekday` (`'sunday'` to `'saturday'`)                              | `adjustment`, `adjustmentType`, `priority`          |
+| `copy`          | `lookBack` (number of months)                                                   | `priority`                                          |
+| `percentage`    | `percent`, `category`                                                           | `previous`, `priority`                              |
+| `refill`        |                                                                                 | `priority`                                          |
+| `remainder`     |                                                                                 | `weight`                                            |
+| `limit`         | `amount`, `period` (`'daily'`, `'weekly'` or `'monthly'`)                       | `hold`, `start` (date, required for a weekly limit) |
+| `goal`          | `amount`                                                                        |                                                     |
+
+- Every type also accepts a `description`.
+- `starting` on a `periodic` automation is the date the interval is counted from. Left out, an automation that repeats every month budgets in every month, and any other interval starts on the first day of the current month.
+- `priority` defaults to `1`. Lower priorities are budgeted first. A priority of `0` can budget more than is available.
+- `category` on a `percentage` automation is the `id` or name of an income category, `'all income'` or `'available funds'`. A name is stored and returned as the category `id`. `percent` is above `0` and up to `100`.
+- `adjustmentType` is `'percent'` or `'fixed'`. A `'fixed'` `adjustment` is an amount. A `'percent'` `adjustment` is above `-100` and up to `1000`. Pass both `adjustment` and `adjustmentType`, or neither.
+- `repeat` is a number of months, or a number of years when `annual` is `true`.
+- A category can have one `limit`, one `goal` and one `spend` automation. A `refill` needs a `limit`.
+- `percentage` automations cannot take more than 100% of one source in total. The same income source with and without `previous` counts as two sources.
+- A `schedule` automation is returned with the `name` of its schedule, when the schedule has one. The `name` is ignored when setting automations. An automation whose schedule cannot be identified, because it was deleted or its name matches more than one schedule, is returned without a `scheduleId` and must be given one before it can be set again.
+- All `schedule` and `by` automations in a category must have the same `priority`.
+- `by`, `spend` and `limit` amounts cannot be negative. `from` on a `spend` automation is on or before `month`.
+
+#### Cleanup role
+
+A cleanup role is an object that says how a category takes part in the end of month cleanup.
+
+| `role`      | Fields                                       |
+| ----------- | -------------------------------------------- |
+| `source`    | `groupId` (optional)                         |
+| `sink`      | `groupId` (optional), `weight` (default `1`) |
+| `overspend` | `groupId`                                    |
+
+`groupId` is the `id` of a cleanup group. For `source` and `sink`, leave it out or pass `null` for a role that is not part of a group. `overspend` always needs a group. When two entries have the same `role` and `groupId`, the last one is used.
+
+#### Methods
+
+#### `getCategoryAutomations`
+
+<Method name="getCategoryAutomations" args={[{ name: 'categoryId', type: 'id' }]} returns="Promise<Automation[]>" />
+
+Get the automations of a category. Returns an empty list when the category has none, or when it still uses template lines in its note.
+
+#### `setCategoryAutomations`
+
+<Method name="setCategoryAutomations" args={[{ name: 'categoryId', type: 'id' }, { name: 'automations', type: 'Automation[]' }]} returns="Promise<null>" />
+
+Replace the automations of a category. Pass an empty list to remove them all. After this call the category uses automations, and template lines in its note are no longer used. The goal for the current month is updated to match.
+
+#### `getCategoryAutomationCleanup`
+
+<Method name="getCategoryAutomationCleanup" args={[{ name: 'categoryId', type: 'id' }]} returns="Promise<CleanupRole[]>" />
+
+Get the cleanup roles of a category. Returns an empty list when the category has none, or when it still uses template lines in its note.
+
+#### `setCategoryAutomationCleanup`
+
+<Method name="setCategoryAutomationCleanup" args={[{ name: 'categoryId', type: 'id' }, { name: 'cleanup', type: 'CleanupRole[]' }]} returns="Promise<null>" />
+
+Replace the cleanup roles of a category. Pass an empty list to remove them all. The category must already use automations, so call `setCategoryAutomations` first. A cleanup group that no category uses is removed.
+
+#### `getAutomationCleanupGroups`
+
+<Method name="getAutomationCleanupGroups" args={[]} returns="Promise<{ id, name }[]>" />
+
+Get all cleanup groups. A group that no category uses is removed the next time cleanup roles are saved, but its `id` still works in `setCategoryAutomationCleanup`.
+
+#### `createAutomationCleanupGroup`
+
+<Method name="createAutomationCleanupGroup" args={[{ name: 'name', type: 'string' }]} returns="Promise<id>" />
+
+Create a cleanup group. Returns the `id` of the new group, or of the existing group with that name.
+
+#### Examples
+
+```js
+// Budget 75.50 each month, up to a balance of 200
+await setCategoryAutomations(categoryId, [
+  { type: 'periodic', amount: 7550, period: { period: 'month', amount: 1 } },
+  { type: 'limit', amount: 20000, period: 'monthly' },
+]);
+```
+
+```js
+// Move leftover money from one category to another at the end of the month.
+// Both categories must already use automations.
+let groupId = await createAutomationCleanupGroup('Bills');
+await setCategoryAutomationCleanup(fromCategoryId, [
+  { role: 'source', groupId },
+]);
+await setCategoryAutomationCleanup(toCategoryId, [{ role: 'sink', groupId }]);
+```
 
 ## Payees
 
@@ -653,10 +844,6 @@ await updateTag(id, { color: '#00ff00' });
 
 <StructType fields={objects.rule} />
 
-#### Payee Rule
-
-<StructType fields={objects.payeeRule} />
-
 #### Methods
 
 #### `getRules`
@@ -669,7 +856,7 @@ Get all rules.
 
 <Method name="getPayeeRules" args={[{ name: 'payeeId', type: "id" }]} returns="Promise<Rule[]>" />
 
-Get all rules associated with `payeeId`.
+Get all rules associated with `payeeId`. These are ordinary `Rule` objects, in the same shape `getRules` returns. A rule is associated with a payee when one of its conditions or actions has a `payee` field referencing that id, so the returned rules have no `payee_id` property.
 
 #### `createRule`
 
@@ -746,6 +933,44 @@ Update fields of a rule. `fields` can specify any field described in [`Schedule`
 
 <Method name="deleteSchedule" args={[{ name: 'id', type: 'id' }]} returns="Promise<null>" />
 
+#### `getScheduleDates`
+
+<Method name="getScheduleDates" args={[{ name: 'date', type: 'date | RecurConfig' }, { name: 'options', type: '{ start?: date, end?: date, count?: number }' }]} returns="Promise<date[]>" />
+
+Expands the `date` of a [`Schedule`](#schedule) into the dates it falls on, in ascending order. Pass a schedule's `date` field as returned by `getSchedules`, or any [`RecurConfig`](#recurconfig).
+
+Every recurrence setting is taken into account: `frequency`, `interval`, `patterns` (including the last day or the last weekday of the month), `endMode` and, when `skipWeekend` is set, the move to the Friday before or the Monday after the weekend (`weekendSolveMode`).
+
+- `start`: first date to include. Defaults to today.
+- `end`: last date to include.
+- `count`: maximum number of dates to return.
+
+The window applies to the dates after the weekend move, so the result matches the dates Actual shows for the schedule. A date that several occurrences move onto (a daily schedule's Saturday and Sunday both landing on Monday) is listed once, and `count` counts distinct dates. A recurrence that never ends needs an `end` or a `count`.
+
+```js
+const [rent] = await api.getSchedules();
+
+// Every date the schedule falls on in 2025
+await api.getScheduleDates(rent.date, {
+  start: '2025-01-01',
+  end: '2025-12-31',
+});
+
+// The next three dates from today
+await api.getScheduleDates(rent.date, { count: 3 });
+
+// The same helper works on a recurrence that is not saved yet
+await api.getScheduleDates(
+  {
+    frequency: 'monthly',
+    start: '2025-01-01',
+    patterns: [{ type: 'FR', value: -1 }],
+  },
+  { start: '2025-01-01', count: 2 },
+);
+// ['2025-01-31', '2025-02-28']
+```
+
 ## Notes
 
 Notes can be attached to any entity (categories, budget months, etc.) by ID. They are also used to define budget templates and savings goals (e.g. `#template 250`, `#goal 1000`).
@@ -761,6 +986,76 @@ Returns the note for the given entity ID, or `null` if no note has been set.
 <Method name="updateNote" args={[{ name: 'id', type: 'id' }, { name: 'note', type: 'string' }]} returns="Promise<void>" />
 
 Sets the note on the entity with the given ID. Pass an empty string to clear the note.
+
+## Dashboards
+
+Dashboards consist of dashboard pages and widgets displayed on those pages.
+
+#### `getDashboardPages`
+
+<Method name="getDashboardPages" args={[]} returns="Promise<DashboardPageEntity[]>" />
+
+Returns all dashboard pages in the budget.
+
+#### `createDashboardPage`
+
+<Method name="createDashboardPage" args={[{ name: 'name', type: 'string' }]} returns="Promise<id>" />
+
+Creates a new dashboard page with the given name. Returns the `id` of the created dashboard page.
+
+#### `renameDashboardPage`
+
+<Method name="renameDashboardPage" args={[{ name: 'id', type: 'id' }, { name: 'name', type: 'string' }]} returns="Promise<void>" />
+
+Renames an existing dashboard page.
+
+#### `deleteDashboardPage`
+
+<Method name="deleteDashboardPage" args={[{ name: 'id', type: 'id' }]} returns="Promise<void>" />
+
+Deletes the dashboard page with the given ID and all of its associated widgets.
+
+#### `resetDashboard`
+
+<Method name="resetDashboard" args={[{ name: 'id', type: 'id' }]} returns="Promise<void>" />
+
+Resets the dashboard page to its default state.
+
+#### `getDashboardWidgets`
+
+<Method name="getDashboardWidgets" args={[{ name: 'pageId', type: 'id?' }]} returns="Promise<DashboardWidgetEntity[]>" />
+
+Returns all dashboard widgets. If `pageId` is specified, returns only the widgets belonging to that dashboard page.
+
+#### `addDashboardWidget`
+
+<Method name="addDashboardWidget" args={[{ name: 'widget', type: 'AddDashboardWidgetInput' }]} returns="Promise<void>" />
+
+Adds a new widget to a dashboard page. If `x` and `y` coordinates are omitted, they are calculated automatically.
+
+#### `updateDashboardWidget`
+
+<Method name="updateDashboardWidget" args={[{ name: 'widget', type: 'object' }]} returns="Promise<void>" />
+
+Updates properties of a single dashboard widget. The `widget` object must include the widget `id`.
+
+#### `removeDashboardWidget`
+
+<Method name="removeDashboardWidget" args={[{ name: 'id', type: 'id' }]} returns="Promise<void>" />
+
+Removes the dashboard widget with the specified ID.
+
+#### `updateDashboard`
+
+<Method name="updateDashboard" args={[{ name: 'widgets', type: 'object[]' }]} returns="Promise<void>" />
+
+Batch updates multiple dashboard widgets (for example, when updating a grid layout). Each item in `widgets` must include the widget `id`.
+
+#### `copyDashboardWidget`
+
+<Method name="copyDashboardWidget" args={[{ name: 'id', type: 'id' }, { name: 'targetDashboardPageId', type: 'id' }]} returns="Promise<void>" />
+
+Copies an existing dashboard widget to another dashboard page.
 
 ## Misc
 
@@ -794,9 +1089,23 @@ Synchronizes the locally cached budget files with the server's copy.
 
 #### `runBankSync`
 
-<Method name="runBankSync" args={[{ properties: [{ name: 'accountId', type: 'string' }] }]} returns="Promise<void>" />
+<Method name="runBankSync" args={[{ name: 'args?', properties: [{ name: 'accountId', type: 'string' }] }]} returns="Promise<{ newTransactions: string[]; matchedTransactions: string[]; updatedAccounts: string[] }>" />
 
 Run the 3rd party (GoCardless, SimpleFIN) bank sync operation. This will download the transactions and insert them into the ledger.
+
+Omit the argument to sync every linked account. If you pass the argument, include `accountId`.
+
+Resolves with what the sync reconciled, so a caller can tell an idle sync from one that imported something without querying the ledger:
+
+```js
+{
+  newTransactions: ['id', ...],     // transactions the sync added
+  matchedTransactions: ['id', ...], // existing transactions it updated
+  updatedAccounts: ['id', ...]      // accounts the sync added transactions to
+}
+```
+
+A sync that adds or updates nothing resolves with three empty arrays. Errors still reject, so a resolved promise always means the sync succeeded. When syncing every account, one failing account rejects the whole call, but transactions already imported for the other accounts stay in the ledger and are not reported. After a rejection, check the ledger instead of assuming nothing was imported.
 
 #### `runImport`
 
@@ -814,7 +1123,9 @@ Returns a list of all budget files either locally cached or on the remote server
 
 <Method name="loadBudget" args={[{ properties: [{ name: 'syncId', type: 'string' }] }]} returns="Promise<void>" />
 
-Load a locally cached budget file.
+Load a locally cached budget file using its local `id` from `getBudgets()`. Downloaded budgets receive a local ID that can differ between devices; do not use the Budget ID from another device.
+
+To download and open a budget using its Sync ID, use `downloadBudget()`.
 
 #### `downloadBudget`
 
@@ -863,3 +1174,9 @@ return error or the current server versions.
 <Method name="getPreferences" args={[]} returns="Promise<SyncedPrefs>" />
 
 Returns the budget's synced preferences — settings that sync across devices, such as the number format (`numberFormat`, `hideFraction`), currency (`defaultCurrencyCode`, `currencySymbolPosition`, `currencySpaceBetweenAmountAndSymbol`), date format (`dateFormat`), and first day of the week (`firstDayOfWeekIdx`). All values are strings (or `undefined` if the preference has never been set). The `SyncedPrefs` type is exported from `@actual-app/api/models`.
+
+#### `setPreference`
+
+<Method name="setPreference" args={[{ name: 'id', type: 'keyof SyncedPrefs' }, { name: 'value', type: 'string | undefined' }]} returns="Promise<void>" />
+
+Sets a single synced preference. The `id` must be a valid SyncedPrefs key.

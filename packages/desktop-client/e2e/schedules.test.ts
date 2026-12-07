@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { format, getDaysInMonth, parse } from 'date-fns';
 
 import { expect, test } from './fixtures';
 import { ConfigurationPage } from './page-models/configuration-page';
@@ -24,6 +25,14 @@ test.describe('Schedules', () => {
 
   test.afterEach(async () => {
     await page?.close();
+  });
+
+  test('finds schedules from the page menu', async () => {
+    await page.getByRole('button', { name: 'Menu' }).first().click();
+    await page.getByRole('button', { name: 'Find schedules' }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Found Schedules' }),
+    ).toBeVisible();
   });
 
   test('checks the page visuals', async () => {
@@ -83,6 +92,204 @@ test.describe('Schedules', () => {
       'Show completed schedules',
     );
     await expect(page).toMatchThemeScreenshots();
+  });
+
+  test('clamps day 31 to the last day of shorter months', async () => {
+    const scheduleEditModal = await schedulesPage.addNewSchedule();
+    await scheduleEditModal.fill({
+      payee: 'Home Depot',
+      account: 'HSBC',
+      amount: 25,
+    });
+
+    const popover = await scheduleEditModal.openRecurringPicker();
+    await scheduleEditModal.addSpecificDays(popover);
+
+    const daySelect = popover.getByRole('button', { name: '1', exact: true });
+    await daySelect.click();
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: '31', exact: true })
+      .click();
+
+    await expect(
+      popover.getByText(
+        'Months without this day will use the last day of that month.',
+      ),
+    ).toBeVisible();
+
+    await expect
+      .poll(async () => {
+        const previewDates =
+          (await popover.innerText()).match(/\d{1,2}\/\d{1,2}\/\d{4}/g) ?? [];
+
+        return (
+          previewDates.length === 4 &&
+          previewDates.every(value => {
+            const date = parse(value, 'M/d/yyyy', new Date());
+
+            return date.getDate() === getDaysInMonth(date);
+          })
+        );
+      })
+      .toBe(true);
+
+    await expect(popover).toMatchThemeScreenshots();
+  });
+
+  test('clamps day 30 to the last day of February in a count-limited schedule', async () => {
+    const now = new Date();
+    let start = new Date(now.getFullYear(), 11, 1);
+    if (start < now) {
+      start = new Date(now.getFullYear() + 1, 11, 1);
+    }
+    const startYear = start.getFullYear();
+    const februaryDays = getDaysInMonth(new Date(startYear + 1, 1, 1));
+    const expectedDates = [
+      `12/30/${startYear}`,
+      `1/30/${startYear + 1}`,
+      `2/${februaryDays}/${startYear + 1}`,
+      `3/30/${startYear + 1}`,
+    ];
+
+    const scheduleEditModal = await schedulesPage.addNewSchedule();
+    await scheduleEditModal.fill({
+      payee: 'Home Depot',
+      account: 'HSBC',
+      amount: 25,
+    });
+
+    const popover = await scheduleEditModal.openRecurringPicker();
+    await scheduleEditModal.addSpecificDays(popover);
+
+    const daySelect = popover.getByRole('button', { name: '1', exact: true });
+    await daySelect.click();
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: '30', exact: true })
+      .click();
+
+    await popover
+      .getByRole('button', { name: 'indefinitely', exact: true })
+      .click();
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: 'for', exact: true })
+      .click();
+    await popover.locator('#end_occurrences').fill('4');
+
+    const fromInput = popover.locator('#start');
+    await fromInput.fill(format(start, 'M/d/yyyy'));
+    await fromInput.press('Enter');
+
+    await expect(
+      popover.getByText(
+        'Months without this day will use the last day of that month.',
+      ),
+    ).toBeVisible();
+
+    await expect
+      .poll(async () => {
+        return (await popover.innerText()).match(/\d{1,2}\/\d{1,2}\/\d{4}/g);
+      })
+      .toEqual(expectedDates);
+
+    await expect(popover).toMatchThemeScreenshots({
+      mask: [popover.locator('#start')],
+    });
+  });
+
+  test('shows a scheduled split transfer in its destination account', async () => {
+    await page.evaluate(async () => {
+      const $send = (
+        window as unknown as {
+          $send: <T>(type: string, args?: unknown) => Promise<T>;
+        }
+      ).$send;
+      const query = <T>(
+        table: string,
+        filterExpressions: unknown[],
+        selectExpressions: string[],
+      ) =>
+        $send<{ data: T[] }>('query', {
+          table,
+          tableOptions: {},
+          filterExpressions,
+          selectExpressions,
+          groupExpressions: [],
+          orderExpressions: [],
+          calculation: false,
+          rawMode: false,
+          withDead: false,
+          validateRefs: true,
+          limit: null,
+          offset: null,
+        });
+
+      const {
+        data: [destinationAccount],
+      } = await query<{ id: string }>(
+        'accounts',
+        [{ name: 'Ally Savings' }],
+        ['id'],
+      );
+      const {
+        data: [destinationPayee],
+      } = await query<{ id: string }>(
+        'payees',
+        [{ transfer_acct: destinationAccount.id }],
+        ['id'],
+      );
+      const {
+        data: [schedule],
+      } = await query<{ rule: string }>(
+        'schedules',
+        [{ name: 'Phone bills' }],
+        ['rule'],
+      );
+      const rule = await $send<{
+        actions: unknown[];
+        conditions: unknown[];
+        conditionsOp: 'and' | 'or';
+        id: string;
+        stage: 'pre' | 'post' | null;
+      }>('rule-get', { id: schedule.rule });
+
+      await $send('rule-update', {
+        ...rule,
+        actions: [
+          ...rule.actions,
+          {
+            op: 'set-split-amount',
+            value: -7_000,
+            options: { splitIndex: 1, method: 'fixed-amount' },
+          },
+          {
+            op: 'set-split-amount',
+            value: null,
+            options: { splitIndex: 2, method: 'remainder' },
+          },
+          {
+            op: 'set',
+            field: 'payee',
+            value: destinationPayee.id,
+            options: { splitIndex: 2 },
+          },
+        ],
+      });
+    });
+
+    const destinationAccountPage =
+      await navigation.goToAccountPage('Ally Savings');
+    const previewTransfer = destinationAccountPage.transactionTableRow.filter({
+      has: page.getByTestId('schedule-icon'),
+      hasText: 'Bank of America',
+    });
+
+    await expect(previewTransfer).toHaveCount(1);
+    await expect(previewTransfer.getByTestId('category')).toContainText('Due');
+    await expect(previewTransfer.getByTestId('debit')).toHaveText('');
+    await expect(previewTransfer.getByTestId('credit')).toHaveText('50.00');
   });
 
   test('creates two new schedules, posts both transactions and later completes one', async () => {

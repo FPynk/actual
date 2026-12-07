@@ -35,6 +35,23 @@ test('runs the browser build from a repository path containing spaces', () => {
   ]);
 });
 
+test('forwards the upstream mobile build flag from PowerShell too', () => {
+  const commands = [];
+  buildBrowser({
+    argumentsToParse: ['--skip-translations', '--mobile'],
+    rootDirectory: spacedRepositoryRoot,
+    run(command, argumentsToRun) {
+      commands.push({ command, argumentsToRun });
+    },
+  });
+  assert.deepEqual(commands, [
+    {
+      command: process.platform === 'win32' ? 'lage.cmd' : 'lage',
+      argumentsToRun: ['build:mobile', '--to=@actual-app/web'],
+    },
+  ]);
+});
+
 test('forwards translation preparation and then the browser build', () => {
   const commands = [];
 

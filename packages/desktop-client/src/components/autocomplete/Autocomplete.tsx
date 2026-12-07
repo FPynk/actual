@@ -240,6 +240,19 @@ function SingleAutocomplete<T extends AutocompleteItem>({
   const [selectedItem, setSelectedItem] = useState(() =>
     findItem(strict, suggestions, initialValue),
   );
+  const [prevSelectionInputs, setPrevSelectionInputs] = useState({
+    initialValue,
+    suggestions,
+    strict,
+  });
+  if (
+    prevSelectionInputs.initialValue !== initialValue ||
+    prevSelectionInputs.suggestions !== suggestions ||
+    prevSelectionInputs.strict !== strict
+  ) {
+    setPrevSelectionInputs({ initialValue, suggestions, strict });
+    setSelectedItem(findItem(strict, suggestions, initialValue));
+  }
   const [value, setValue] = useState(
     selectedItem ? getItemName(selectedItem) : '',
   );
@@ -297,12 +310,6 @@ function SingleAutocomplete<T extends AutocompleteItem>({
     },
   };
 
-  // Update the selected item if the suggestion list or initial
-  // input value has changed
-  useEffect(() => {
-    setSelectedItem(findItem(strict, suggestions, initialValue));
-  }, [initialValue, suggestions, strict]);
-
   // Sometimes (khem, khem.. on mobile) we want to force update
   // the "value" field (which is also used as a search term) if
   // the initial value changes.
@@ -333,6 +340,10 @@ function SingleAutocomplete<T extends AutocompleteItem>({
   }
 
   const filtered = isChanged ? filteredSuggestions || suggestions : suggestions;
+  // The items in the order the menu last drew them. Downshift numbers the
+  // highlighted item by the order of the getItemProps calls, which can differ
+  // from the order of `filtered` (a list can draw its items in groups).
+  const drawnItems = useRef<T[]>([]);
   const inputRef = useRef(null);
   useProperFocus(inputRef, focused);
 
@@ -464,7 +475,7 @@ function SingleAutocomplete<T extends AutocompleteItem>({
           fireUpdate(
             onUpdate,
             strict,
-            filteredSuggestions || suggestions,
+            drawnItems.current,
             changes.highlightedIndex != null
               ? changes.highlightedIndex
               : highlightedIndex,
@@ -483,7 +494,11 @@ function SingleAutocomplete<T extends AutocompleteItem>({
         inputValue,
         highlightedIndex,
       }) => {
-        const wrappedGetItemProps = itemProps => getItemProps({ ...itemProps });
+        drawnItems.current = [];
+        const wrappedGetItemProps = itemProps => {
+          drawnItems.current.push(itemProps.item);
+          return getItemProps({ ...itemProps });
+        };
         return (
           // Super annoying but it works best to return a div so we
           // can't use a View here, but we can fake it be using the
@@ -495,7 +510,7 @@ function SingleAutocomplete<T extends AutocompleteItem>({
             <View ref={triggerRef} style={{ flexShrink: 0 }}>
               {renderInput(
                 (() => {
-                  const { className, style, ...restInputProps } =
+                  const { className, style, size, ...restInputProps } =
                     inputProps || {};
                   const downshiftProps = getInputProps({
                     ref: inputRef,
@@ -616,6 +631,7 @@ function SingleAutocomplete<T extends AutocompleteItem>({
                     ...downshiftProps,
                     ...(className && { className }),
                     ...(style && { style }),
+                    ...(size && { size }),
                   };
                 })(),
               )}

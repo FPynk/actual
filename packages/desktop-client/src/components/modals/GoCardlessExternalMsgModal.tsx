@@ -15,6 +15,7 @@ import type {
 
 import { Error, Warning } from '#components/alerts';
 import { Autocomplete } from '#components/autocomplete/Autocomplete';
+import { getBankSyncErrorReason } from '#components/banksync/bankSyncErrors';
 import { Link } from '#components/common/Link';
 import { Modal, ModalCloseButton, ModalHeader } from '#components/common/Modal';
 import { FormField, FormLabel } from '#components/forms';
@@ -30,10 +31,16 @@ function useAvailableBanks(country: string) {
   const [banks, setBanks] = useState<GoCardlessInstitution[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isError, setIsError] = useState(false);
+  const [errorReason, setErrorReason] = useState<string | null>(null);
 
   useEffect(() => {
+    // Requests for a country the user has already moved on from must not
+    // overwrite the state of the request that replaced them.
+    let isCurrentRequest = true;
+
     async function fetch() {
       setIsError(false);
+      setErrorReason(null);
 
       if (!country) {
         setBanks([]);
@@ -45,8 +52,13 @@ function useAvailableBanks(country: string) {
 
       const { data, error } = await sendCatch('gocardless-get-banks', country);
 
+      if (!isCurrentRequest) {
+        return;
+      }
+
       if (error || !Array.isArray(data)) {
         setIsError(true);
+        setErrorReason(getBankSyncErrorReason(data) ?? null);
         setBanks([]);
       } else {
         setBanks(data);
@@ -56,13 +68,51 @@ function useAvailableBanks(country: string) {
     }
 
     void fetch();
+
+    return () => {
+      isCurrentRequest = false;
+    };
   }, [setBanks, setIsLoading, country]);
 
   return {
     data: banks,
     isLoading,
     isError,
+    errorReason,
   };
+}
+
+// How long to wait on GoCardless before telling the user it is taking longer
+// than expected. Waiting itself never times out.
+export const SLOW_LINKING_NOTICE_DELAY_MS = 1000 * 60 * 10;
+
+// Mounted only while waiting on GoCardless, so its timer starts and resets with
+// each linking attempt.
+function SlowLinkingNotice() {
+  const [isSlow, setIsSlow] = useState(false);
+
+  useEffect(() => {
+    const timeout = setTimeout(
+      () => setIsSlow(true),
+      SLOW_LINKING_NOTICE_DELAY_MS,
+    );
+    return () => clearTimeout(timeout);
+  }, []);
+
+  if (!isSlow) {
+    return null;
+  }
+
+  return (
+    <Warning style={{ marginTop: 10 }}>
+      <Trans>
+        Linking this account is taking longer than expected. You can keep this
+        page open and it may still complete, but it is possible that something
+        has gone wrong at GoCardless or your bank. If it keeps waiting, contact
+        GoCardless support.
+      </Trans>
+    </Warning>
+  );
 }
 
 function renderError(
@@ -97,7 +147,7 @@ export function GoCardlessExternalMsgModal({
   const [language] = useGlobalPref('language');
 
   const browserTimezone =
-    Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    new Intl.DateTimeFormat().resolvedOptions().timeZone || '';
   const browserLocale = language || navigator.language || 'en-US';
   const detectedCountry = getCountryFromBrowser(
     browserTimezone,
@@ -117,11 +167,16 @@ export function GoCardlessExternalMsgModal({
     boolean | null
   >(null);
   const data = useRef<GoCardlessToken | null>(null);
+  // Counts linking attempts. The newest attempt wins: results from an earlier
+  // attempt are ignored, and the notice timer restarts with each attempt.
+  const attemptRef = useRef(0);
+  const [linkingAttempt, setLinkingAttempt] = useState(0);
 
   const {
     data: bankOptions,
     isLoading: isBankOptionsLoading,
     isError: isBankOptionError,
+    errorReason: bankOptionErrorReason,
   } = useAvailableBanks(country);
   const {
     configuredGoCardless: isConfigured,
@@ -129,10 +184,17 @@ export function GoCardlessExternalMsgModal({
   } = useGoCardlessStatus();
 
   async function onJump() {
+    const attempt = attemptRef.current + 1;
+    attemptRef.current = attempt;
+    setLinkingAttempt(attempt);
     setError(null);
     setWaiting('browser');
 
     const res = await onMoveExternal({ institutionId });
+    if (attempt !== attemptRef.current) {
+      return;
+    }
+
     if ('error' in res) {
       setError({
         code: res.error,
@@ -189,18 +251,34 @@ export function GoCardlessExternalMsgModal({
 
         {isBankOptionError ? (
           <Error>
-            <Trans>
-              Failed loading available banks: GoCardless access credentials
-              might be misconfigured. Please{' '}
-              <Link
-                variant="text"
-                onClick={onGoCardlessInit}
-                style={{ color: theme.formLabelText, display: 'inline' }}
-              >
-                set them up
-              </Link>{' '}
-              again.
-            </Trans>
+            {bankOptionErrorReason ? (
+              <Trans>
+                Failed loading available banks:{' '}
+                {{ reason: bankOptionErrorReason }}. If this is a credentials
+                problem, you can{' '}
+                <Link
+                  variant="text"
+                  onClick={onGoCardlessInit}
+                  style={{ color: 'inherit', display: 'inline' }}
+                >
+                  set them up
+                </Link>{' '}
+                again.
+              </Trans>
+            ) : (
+              <Trans>
+                Failed loading available banks: GoCardless access credentials
+                might be misconfigured. Please{' '}
+                <Link
+                  variant="text"
+                  onClick={onGoCardlessInit}
+                  style={{ color: 'inherit', display: 'inline' }}
+                >
+                  set them up
+                </Link>{' '}
+                again.
+              </Trans>
+            )}
           </Error>
         ) : (
           country &&
@@ -234,7 +312,7 @@ export function GoCardlessExternalMsgModal({
             <Link
               variant="external"
               to="https://gocardless.com/privacy/"
-              linkColor="purple"
+              linkColor="muted"
             >
               Privacy Policy
             </Link>{' '}
@@ -300,6 +378,10 @@ export function GoCardlessExternalMsgModal({
                         ? t('Loading accounts...')
                         : null}
                 </View>
+
+                {waiting === 'browser' && (
+                  <SlowLinkingNotice key={linkingAttempt} />
+                )}
 
                 {waiting === 'browser' && (
                   <Link
