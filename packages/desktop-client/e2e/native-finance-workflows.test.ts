@@ -959,6 +959,43 @@ test.describe('Native finance workflows', () => {
     );
   });
 
+  test('selects all reviewed suggestions across pages before applying', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openCategorizationReview(page, accountPage, 11);
+    const balance = await accountPage.accountBalance.textContent();
+    const dialog = page.getByRole('dialog');
+    const proposals = dialog.getByTestId('categorization-review-row');
+
+    await dialog.getByRole('button', { name: 'Next' }).click();
+    await proposals.first().getByRole('checkbox').uncheck();
+    await dialog.getByRole('button', { name: 'Previous' }).click();
+    await proposals.first().getByRole('checkbox').uncheck();
+    await expect(dialog.getByText('9 suggestions selected.')).toBeVisible();
+    await dialog.screenshot({
+      path: test.info().outputPath('fin-118-before.png'),
+    });
+
+    const selectAll = dialog.getByRole('button', { name: 'Select all' });
+    await selectAll.click({ timeout: 5000 });
+    await expect(dialog.getByText('11 suggestions selected.')).toBeVisible();
+    await expect(selectAll).toBeDisabled();
+    await dialog.screenshot({
+      path: test.info().outputPath('fin-118-after.png'),
+    });
+
+    await dialog.getByRole('button', { name: 'Next' }).click();
+    const lastProposal = proposals.first().getByRole('checkbox');
+    await expect(lastProposal).toBeChecked();
+    await lastProposal.uncheck();
+    await expect(selectAll).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Apply 10 categories' }).click();
+    await expect(
+      dialog.getByText(/10 transactions were categorized/),
+    ).toBeVisible();
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(accountPage.accountBalance).toHaveText(balance ?? '');
+  });
+
   test('uses checked transactions from either auto-categorize entry point', async () => {
     await accountPage.createSingleTransaction({
       date: '01/01/2017',

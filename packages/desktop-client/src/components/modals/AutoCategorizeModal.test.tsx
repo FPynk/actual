@@ -182,18 +182,26 @@ vi.mock('#components/forms/LabeledCheckbox', () => ({
   LabeledCheckbox: ({
     checked,
     children,
+    disabled,
     id,
     onChange,
     style,
   }: {
     checked: boolean;
     children: ReactNode;
+    disabled?: boolean;
     id: string;
     onChange: (event: ChangeEvent<HTMLInputElement>) => void;
     style?: CSSProperties;
   }) => (
     <label htmlFor={id} style={style}>
-      <input checked={checked} id={id} onChange={onChange} type="checkbox" />
+      <input
+        checked={checked}
+        disabled={disabled}
+        id={id}
+        onChange={onChange}
+        type="checkbox"
+      />
       {children}
     </label>
   ),
@@ -723,10 +731,10 @@ describe('AutoCategorizeModal selected scope', () => {
     ).toBeEnabled();
   });
 
-  it('shows at most ten detailed proposals on each review page', async () => {
+  it('selects only suggestions with categories across the entire review', async () => {
     const user = userEvent.setup();
     const transactionIds = Array.from(
-      { length: 11 },
+      { length: 12 },
       (_, index) => `proposal-${index + 1}`,
     );
     mocks.aqlQuery.mockResolvedValue({
@@ -738,6 +746,22 @@ describe('AutoCategorizeModal selected scope', () => {
         imported_payee: `Long proposal merchant ${index + 1}`,
       })),
     });
+    mocks.send.mockImplementation(
+      async (
+        name: string,
+        payload: { candidates: Array<{ candidate_id: string }> },
+      ) => {
+        if (name === 'receipts/list') return [];
+        return {
+          proposals: payload.candidates.map((candidate, index) => ({
+            candidate_id: candidate.candidate_id,
+            category_id: index === 11 ? null : 'groceries',
+            confidence: index === 0 ? 'high' : index === 10 ? 'low' : 'medium',
+            explanation: 'Synthetic review suggestion.',
+          })),
+        };
+      },
+    );
     render(
       <AutoCategorizeModal
         currentQuery="{}"
@@ -762,9 +786,39 @@ describe('AutoCategorizeModal selected scope', () => {
 
     expect(await screen.findByText('Page 1 of 2')).toBeVisible();
     expect(screen.getAllByTestId('categorization-review-row')).toHaveLength(10);
+    expect(
+      screen.getByRole('button', { name: 'Apply 1 categories' }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole('checkbox', { name: 'Long proposal merchant 2' }),
+    ).not.toBeChecked();
+    const providerCallCount = mocks.send.mock.calls.length;
+    const selectAll = screen.getByRole('button', { name: 'Select all' });
+    await user.click(selectAll);
+    expect(
+      screen.getByRole('button', { name: 'Apply 11 categories' }),
+    ).toBeEnabled();
+    expect(selectAll).toBeDisabled();
+
     await user.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByText('Page 2 of 2')).toBeVisible();
-    expect(screen.getAllByTestId('categorization-review-row')).toHaveLength(1);
+    expect(screen.getAllByTestId('categorization-review-row')).toHaveLength(2);
+    const lowerConfidence = screen.getByRole('checkbox', {
+      name: 'Long proposal merchant 11',
+    });
+    const noCategory = screen.getByRole('checkbox', {
+      name: 'Long proposal merchant 12',
+    });
+    expect(lowerConfidence).toBeChecked();
+    expect(noCategory).toBeDisabled();
+    expect(noCategory).not.toBeChecked();
+
+    await user.click(lowerConfidence);
+    expect(selectAll).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Apply 10 categories' }),
+    ).toBeEnabled();
+    expect(mocks.send).toHaveBeenCalledTimes(providerCallCount);
   });
 
   it('shows a clear model-rejection error without creating proposals', async () => {
