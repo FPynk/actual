@@ -59,6 +59,7 @@ type ModalStage =
   | 'applied'
   | 'applying'
   | 'consent'
+  | 'preparing'
   | 'requesting'
   | 'review'
   | 'setup';
@@ -200,6 +201,7 @@ export function AutoCategorizeModal({
   const [applySkippedCount, setApplySkippedCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const isMountedRef = useRef(true);
+  const isPreparingScope = useRef(false);
   const requestAbortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -238,6 +240,7 @@ export function AutoCategorizeModal({
   };
 
   const prepareScope = async () => {
+    if (isPreparingScope.current) return;
     setError(null);
     if (allowedCategories.length === 0) {
       setError(
@@ -254,6 +257,8 @@ export function AutoCategorizeModal({
     }
 
     const eligibility = { includeCategorized, includeReconciled };
+    isPreparingScope.current = true;
+    setStage('preparing');
     try {
       const resolved = await prepareCategorizationScopeCandidates({
         scope: buildScope(),
@@ -262,10 +267,12 @@ export function AutoCategorizeModal({
         decimalPlaces: format.currency.decimalPlaces,
         createCandidateId: uuidv4,
         readPage: async query => {
+          if (!isMountedRef.current) return [];
           const { data } = await aqlQuery(query);
           return data as CategorizationQueryRow[];
         },
       });
+      if (!isMountedRef.current) return;
       if (resolved.exceededMaximum) {
         setError(
           t(
@@ -285,7 +292,14 @@ export function AutoCategorizeModal({
       setAcceptedDisclosure(false);
       setStage('consent');
     } catch {
-      setError(t('Actual could not read the transactions in this scope.'));
+      if (isMountedRef.current) {
+        setError(t('Actual could not read the transactions in this scope.'));
+      }
+    } finally {
+      isPreparingScope.current = false;
+      if (isMountedRef.current) {
+        setStage(current => (current === 'preparing' ? 'setup' : current));
+      }
     }
   };
 
@@ -597,6 +611,21 @@ export function AutoCategorizeModal({
                   </Button>
                   <Button variant="primary" onPress={() => void prepareScope()}>
                     <Trans>Review eligible transactions</Trans>
+                  </Button>
+                </ModalButtons>
+              </>
+            )}
+
+            {stage === 'preparing' && (
+              <>
+                <View role="status">
+                  <Information>
+                    <Trans>Finding eligible transactions…</Trans>
+                  </Information>
+                </View>
+                <ModalButtons>
+                  <Button onPress={() => state.close()}>
+                    <Trans>Cancel</Trans>
                   </Button>
                 </ModalButtons>
               </>

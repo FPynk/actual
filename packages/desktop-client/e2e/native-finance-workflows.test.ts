@@ -1313,6 +1313,9 @@ test.describe('Native finance workflows', () => {
     await includeCategorized.uncheck();
     await expect(includeReconciled).toBeVisible();
     await expect(includeReconciled).not.toBeChecked();
+    await page.screenshot({
+      path: test.info().outputPath('fin-117-opt-in-checkbox.png'),
+    });
     await includeReconciled.check();
     await reviewEligible.click();
     await expect(dialog.getByText(/Eligible transactions: 2\./)).toBeVisible();
@@ -1344,7 +1347,8 @@ test.describe('Native finance workflows', () => {
     await expect(
       dialog.getByText(/2 transactions were categorized/),
     ).toBeVisible();
-    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(dialog).not.toBeVisible();
 
     await expect(lockedUncategorizedRow.getByTestId('category')).toHaveText(
       suggestedCategory,
