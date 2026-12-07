@@ -927,36 +927,46 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(mocks.send).toHaveBeenCalledTimes(requestCount);
   });
 
-  it('shows a clear model-rejection error without creating proposals', async () => {
-    const user = userEvent.setup();
-    mocks.send.mockResolvedValue({ error: 'provider-request-failed' });
-    render(
-      <AutoCategorizeModal
-        currentQuery="{}"
-        initialScope="selected"
-        onApplied={vi.fn()}
-        onCreateRule={vi.fn()}
-        selectedTransactionIds={['checked-expense', 'checked-income']}
-      />,
-    );
+  it.each([
+    {
+      reason: 'incompatible-model',
+      message:
+        'The selected OpenAI model is not supported for categorization. 2 transactions failed and 0 were not attempted. No transactions were changed.',
+    },
+    {
+      reason: 'provider-incomplete',
+      message:
+        'No suggestions could be generated. 2 transactions failed. No transactions were changed.',
+    },
+  ])(
+    'shows an appropriate $reason error without proposals',
+    async ({ reason, message }) => {
+      const user = userEvent.setup();
+      mocks.send.mockResolvedValue({ error: reason });
+      render(
+        <AutoCategorizeModal
+          currentQuery="{}"
+          initialScope="selected"
+          onApplied={vi.fn()}
+          onCreateRule={vi.fn()}
+          selectedTransactionIds={['checked-expense', 'checked-income']}
+        />,
+      );
 
-    await user.click(
-      screen.getByRole('button', { name: 'Review eligible transactions' }),
-    );
-    await user.click(
-      screen.getByRole('checkbox', {
-        name: 'I understand and want to generate suggestions for this run',
-      }),
-    );
-    await user.click(
-      screen.getByRole('button', { name: 'Generate suggestions' }),
-    );
+      await user.click(
+        screen.getByRole('button', { name: 'Review eligible transactions' }),
+      );
+      await user.click(
+        screen.getByRole('checkbox', {
+          name: 'I understand and want to generate suggestions for this run',
+        }),
+      );
+      await user.click(
+        screen.getByRole('button', { name: 'Generate suggestions' }),
+      );
 
-    expect(
-      await screen.findByText(
-        'OpenAI rejected the selected model or request. Choose another compatible model or refresh the model list. No transactions were changed.',
-      ),
-    ).toBeVisible();
-    expect(screen.queryByText(/suggestions selected/i)).toBeNull();
-  });
+      expect(await screen.findByText(message)).toBeVisible();
+      expect(screen.queryByText(/suggestions selected/i)).toBeNull();
+    },
+  );
 });

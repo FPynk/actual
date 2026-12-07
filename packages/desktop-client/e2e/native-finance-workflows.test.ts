@@ -1074,6 +1074,82 @@ test.describe('Native finance workflows', () => {
     ).toHaveCount(2);
   });
 
+  test('reviews a successful batch after the first categorization batch fails', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await configureCategorizationReviewFixture(page, { categoryName: 'Food' });
+    let requestCount = 0;
+    await page.route('**/finance/categorize', async route => {
+      requestCount++;
+      if (requestCount !== 1) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 502,
+        json: { status: 'error', reason: 'provider-incomplete' },
+      });
+    });
+    const accountId = await page.evaluate(async () => {
+      const { data: accounts } = await window.$query(
+        window
+          .$q('accounts')
+          .filter({ name: 'Native finance review' })
+          .select(['id']),
+      );
+      const account = accounts[0];
+      if (!account) throw new Error('Missing synthetic account');
+      await window.$send('transactions-batch-update', {
+        added: Array.from({ length: 26 }, (_, index) => ({
+          id: crypto.randomUUID(),
+          account: account.id,
+          amount: -1234,
+          date: '2017-01-01',
+          imported_payee: `Synthetic batch merchant ${index + 1}`,
+        })),
+      });
+      return account.id;
+    });
+    const countCategorized = () =>
+      page.evaluate(async account => {
+        const { data: transactions } = await window.$query(
+          window.$q('transactions').filter({ account }).select(['category']),
+        );
+        return transactions.filter(transaction => transaction.category).length;
+      }, accountId);
+
+    await page.getByRole('button', { name: 'Auto-categorize' }).click();
+    await page
+      .getByRole('button', { name: 'Review eligible transactions' })
+      .click();
+    await page
+      .getByRole('checkbox', {
+        name: 'I understand and want to generate suggestions for this run',
+      })
+      .check();
+    await page.getByRole('button', { name: 'Generate suggestions' }).click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(
+      dialog.getByText(
+        /OpenAI did not return valid suggestions|1 suggestions selected/,
+      ),
+    ).toBeVisible();
+    await dialog.screenshot({
+      path: test.info().outputPath('fin-120-review.png'),
+    });
+    await expect(dialog.getByText(/25 transactions failed/)).toBeVisible();
+    await expect(dialog.getByTestId('categorization-review-row')).toHaveCount(
+      1,
+    );
+    expect(requestCount).toBe(2);
+    expect(await countCategorized()).toBe(0);
+    await dialog.getByRole('button', { name: 'Apply 1 categories' }).click();
+    await expect(
+      dialog.getByText(/1 transactions were categorized/),
+    ).toBeVisible();
+    expect(await countCategorized()).toBe(1);
+  });
+
   test('uses checked transactions from either auto-categorize entry point', async () => {
     await accountPage.createSingleTransaction({
       date: '01/01/2017',

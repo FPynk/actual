@@ -330,13 +330,11 @@ export function AutoCategorizeModal({
           receiptsByTransactionId.get(candidate.transactionId),
         ),
       );
-      let providerError: string | null = null;
       const result = await requestCategorizationProposalsSequentially({
         candidates: candidatesWithReceiptEvidence,
         allowedCategoryIds,
         signal: controller.signal,
-        requestBatch: async (batch, signal) => {
-          if (signal?.aborted) throw new Error('categorization-aborted');
+        requestBatch: async batch => {
           const result = await send('finance-categorize', {
             model: settings.model,
             categorization_instruction: settings.masterPrompt,
@@ -348,8 +346,7 @@ export function AutoCategorizeModal({
             candidates: batch.map(toCategorizationGatewayCandidate),
           });
           if ('error' in result) {
-            providerError = result.error;
-            throw new Error(result.error);
+            return result;
           }
           return result.proposals.map(proposal => ({
             candidateId: proposal.candidate_id,
@@ -375,21 +372,49 @@ export function AutoCategorizeModal({
         candidate: candidatesById.get(proposal.candidateId)!,
         proposal,
       }));
-      if (nextReviewRows.length === 0) {
-        if (result.outcome === 'aborted') {
-          setStage('consent');
-          return;
-        }
+      const failed = result.failedCandidateCount;
+      const unattempted =
+        preparedCandidates.length - result.proposals.length - failed;
+      if (result.outcome === 'aborted') {
         setError(
-          providerError === 'provider-request-failed' ||
-            providerError === 'incompatible-model'
+          t(
+            'Stopped. {{failed}} transactions failed and {{unattempted}} were not attempted. No transactions were changed.',
+            { failed, unattempted },
+          ),
+        );
+      } else if (result.outcome === 'setup-failed') {
+        const setupMessage =
+          result.setupFailure === 'not-configured'
+            ? t('Set up an OpenAI API key before trying again.')
+            : result.setupFailure === 'provider-authentication-failed'
+              ? t('OpenAI denied access. Check your API key and model access.')
+              : result.setupFailure === 'incompatible-model'
+                ? t(
+                    'The selected OpenAI model is not supported for categorization.',
+                  )
+                : t(
+                    'Reconnect Actual to the budget server and check budget access.',
+                  );
+        setError(
+          `${setupMessage} ${t(
+            '{{failed}} transactions failed and {{unattempted}} were not attempted. No transactions were changed.',
+            { failed, unattempted },
+          )}`,
+        );
+      } else if (result.outcome === 'failed') {
+        setError(
+          nextReviewRows.length > 0
             ? t(
-                'OpenAI rejected the selected model or request. Choose another compatible model or refresh the model list. No transactions were changed.',
+                '{{count}} transactions failed. Review the suggestions from successful batches. No transactions were changed.',
+                { count: failed },
               )
             : t(
-                'OpenAI did not return valid suggestions. No transactions were changed.',
+                'No suggestions could be generated. {{count}} transactions failed. No transactions were changed.',
+                { count: failed },
               ),
         );
+      }
+      if (nextReviewRows.length === 0) {
         setStage('consent');
         return;
       }
@@ -398,36 +423,13 @@ export function AutoCategorizeModal({
       setSelectedCandidateIds(
         getDefaultSelectedCategorizationCandidateIds(result.proposals),
       );
-      const unanalyzedCandidateCount =
-        preparedCandidates.length - result.proposals.length;
-      if (result.outcome === 'aborted') {
-        setError(
-          t(
-            'Stopped after completed batches. {{count}} transactions were not analyzed. Review the suggestions already received or start a new preview; no transactions were changed.',
-            { count: unanalyzedCandidateCount },
-          ),
-        );
-      } else if (result.outcome === 'failed') {
-        setError(
-          t(
-            'OpenAI stopped before every batch completed. {{count}} transactions were not analyzed. Review the suggestions already received or start a new preview; no transactions were changed.',
-            { count: unanalyzedCandidateCount },
-          ),
-        );
-      }
       setStage('review');
-    } catch (requestError) {
+    } catch {
       if (!isMountedRef.current) return;
       setError(
-        requestError instanceof Error &&
-          (requestError.message === 'provider-request-failed' ||
-            requestError.message === 'incompatible-model')
-          ? t(
-              'OpenAI rejected the selected model or request. Choose another compatible model or refresh the model list. No transactions were changed.',
-            )
-          : t(
-              'OpenAI did not return valid suggestions. No transactions were changed.',
-            ),
+        t(
+          'Actual could not prepare suggestions. No transactions were changed.',
+        ),
       );
       setStage('consent');
     } finally {
