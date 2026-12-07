@@ -96,10 +96,27 @@ export type CategorizationProposal = {
   explanation: string;
 };
 
+const categorizationSetupFailures = [
+  'file-access-denied',
+  'incompatible-model',
+  'invalid-file-id',
+  'not-configured',
+  'provider-authentication-failed',
+  'token-expired',
+  'unauthorized',
+  'unavailable',
+] as const;
+
 export type CategorizationProposalRequestResult = {
-  outcome: 'aborted' | 'complete' | 'failed';
+  failedCandidateCount: number;
   proposals: CategorizationProposal[];
-};
+} & (
+  | { outcome: 'aborted' | 'complete' | 'failed' }
+  | {
+      outcome: 'setup-failed';
+      setupFailure: (typeof categorizationSetupFailures)[number];
+    }
+);
 
 export type CategorizationApplyProposal = {
   categoryId: string;
@@ -403,18 +420,35 @@ export async function requestCategorizationProposalsSequentially({
   requestBatch: (
     batch: PreparedCategorizationCandidate[],
     signal: AbortSignal | undefined,
-  ) => Promise<CategorizationProposal[]>;
+  ) => Promise<CategorizationProposal[] | { error: string }>;
   signal?: AbortSignal;
 }): Promise<CategorizationProposalRequestResult> {
   const proposals: CategorizationProposal[] = [];
+  let failedCandidateCount = 0;
   for (const batch of splitCategorizationProviderBatches(candidates)) {
-    if (signal?.aborted) return { outcome: 'aborted', proposals };
+    if (signal?.aborted) break;
 
-    let response: CategorizationProposal[];
+    let response: CategorizationProposal[] | { error: string };
     try {
       response = await requestBatch(batch, signal);
     } catch {
-      return { outcome: signal?.aborted ? 'aborted' : 'failed', proposals };
+      failedCandidateCount += batch.length;
+      continue;
+    }
+    if ('error' in response) {
+      failedCandidateCount += batch.length;
+      const setupFailure = categorizationSetupFailures.find(
+        reason => reason === response.error,
+      );
+      if (setupFailure && !signal?.aborted) {
+        return {
+          outcome: 'setup-failed',
+          setupFailure,
+          failedCandidateCount,
+          proposals,
+        };
+      }
+      continue;
     }
     const batchProposals = validateCategorizationProposals(
       batch,
@@ -422,11 +456,20 @@ export async function requestCategorizationProposalsSequentially({
       allowedCategoryIds,
     );
     if (!batchProposals) {
-      return { outcome: 'failed', proposals };
+      failedCandidateCount += batch.length;
+      continue;
     }
     proposals.push(...batchProposals);
   }
-  return { outcome: 'complete', proposals };
+  return {
+    outcome: signal?.aborted
+      ? 'aborted'
+      : failedCandidateCount
+        ? 'failed'
+        : 'complete',
+    failedCandidateCount,
+    proposals,
+  };
 }
 
 export function getDefaultSelectedCategorizationCandidateIds(

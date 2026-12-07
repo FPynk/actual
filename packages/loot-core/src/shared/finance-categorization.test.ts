@@ -325,6 +325,7 @@ describe('finance categorization', () => {
 
     expect(proposals).toEqual({
       outcome: 'complete',
+      failedCandidateCount: 0,
       proposals: expect.arrayContaining([
         expect.objectContaining({ candidateId: '0' }),
       ]),
@@ -334,29 +335,78 @@ describe('finance categorization', () => {
     expect(maximumActiveRequests).toBe(1);
   });
 
-  it('keeps completed batches reviewable when a later batch fails', async () => {
-    const candidates = Array.from({ length: 26 }, (_, index) =>
-      providerCandidate(String(index)),
-    );
+  it.each([
+    { failedStart: '0', firstResult: '25' },
+    { failedStart: '25', firstResult: '0' },
+  ])(
+    'continues after the failed batch starting at $failedStart',
+    async ({ failedStart, firstResult }) => {
+      const requestedBatches: string[] = [];
+      const candidates = Array.from({ length: 51 }, (_, index) =>
+        providerCandidate(String(index)),
+      );
+      const result = await requestCategorizationProposalsSequentially({
+        candidates,
+        allowedCategoryIds: new Set(['groceries']),
+        requestBatch: async batch => {
+          requestedBatches.push(batch[0].candidateId);
+          if (batch[0].candidateId === failedStart) {
+            throw new Error('network-failure');
+          }
+          return batch.map(candidate => ({
+            candidateId: candidate.candidateId,
+            categoryId: 'groceries',
+            confidence: 'high' as const,
+            explanation: 'Matches the merchant.',
+          }));
+        },
+      });
+
+      expect(requestedBatches).toEqual(['0', '25', '50']);
+      expect(result.outcome).toBe('failed');
+      expect(result.failedCandidateCount).toBe(25);
+      expect(result.proposals).toHaveLength(26);
+      expect(result.proposals[0]?.candidateId).toBe(firstResult);
+      expect(result.proposals.at(-1)?.candidateId).toBe('50');
+    },
+  );
+
+  it('stops on a confirmed setup failure without attempting later batches', async () => {
+    const requestBatch = vi.fn(async () => ({
+      error: 'provider-authentication-failed',
+    }));
     const result = await requestCategorizationProposalsSequentially({
-      candidates,
+      candidates: Array.from({ length: 51 }, (_, index) =>
+        providerCandidate(String(index)),
+      ),
       allowedCategoryIds: new Set(['groceries']),
-      requestBatch: async batch => {
-        if (batch[0].candidateId === '25') {
-          throw new Error('network-failure');
-        }
-        return batch.map(candidate => ({
-          candidateId: candidate.candidateId,
-          categoryId: 'groceries',
-          confidence: 'high' as const,
-          explanation: 'Matches the merchant.',
-        }));
-      },
+      requestBatch,
     });
 
-    expect(result.outcome).toBe('failed');
-    expect(result.proposals).toHaveLength(25);
-    expect(result.proposals[0]).toMatchObject({ candidateId: '0' });
+    expect(requestBatch).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      outcome: 'setup-failed',
+      setupFailure: 'provider-authentication-failed',
+      failedCandidateCount: 25,
+      proposals: [],
+    });
+  });
+
+  it('attempts every batch when all provider failures are not confirmed setup errors', async () => {
+    const requestBatch = vi.fn(async () => ({ error: 'provider-incomplete' }));
+    const result = await requestCategorizationProposalsSequentially({
+      candidates: Array.from({ length: 26 }, (_, index) =>
+        providerCandidate(String(index)),
+      ),
+      allowedCategoryIds: new Set(['groceries']),
+      requestBatch,
+    });
+    expect(requestBatch).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({
+      outcome: 'failed',
+      failedCandidateCount: 26,
+      proposals: [],
+    });
   });
 
   it('stops before later batches after cancellation and keeps completed batches', async () => {
@@ -382,25 +432,34 @@ describe('finance categorization', () => {
     });
 
     expect(result.outcome).toBe('aborted');
+    expect(result.failedCandidateCount).toBe(0);
     expect(result.proposals).toHaveLength(25);
     expect(requestedBatchSizes).toEqual([25]);
   });
 
-  it('returns a failed result for invalid provider output before any apply operation', async () => {
+  it('rejects a malformed batch without discarding the next valid batch', async () => {
     const result = await requestCategorizationProposalsSequentially({
-      candidates: [providerCandidate('one')],
+      candidates: Array.from({ length: 26 }, (_, index) =>
+        providerCandidate(String(index)),
+      ),
       allowedCategoryIds: new Set(['groceries']),
-      requestBatch: async () => [
-        {
-          candidateId: 'unknown',
+      requestBatch: async batch =>
+        batch.map((candidate, index) => ({
+          candidateId:
+            batch[0].candidateId === '0' && index === 0
+              ? 'unknown'
+              : candidate.candidateId,
           categoryId: 'groceries',
-          confidence: 'high',
-          explanation: 'Invalid candidate.',
-        },
-      ],
+          confidence: 'high' as const,
+          explanation: 'Matches the merchant.',
+        })),
     });
 
-    expect(result).toEqual({ outcome: 'failed', proposals: [] });
+    expect(result).toEqual({
+      outcome: 'failed',
+      failedCandidateCount: 25,
+      proposals: [expect.objectContaining({ candidateId: '25' })],
+    });
   });
 
   it('preselects only high-confidence proposals with a category', () => {

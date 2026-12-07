@@ -41,6 +41,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   if (originalOpenAiApiKey == null) {
     delete process.env.OPENAI_API_KEY;
   } else {
@@ -300,6 +301,81 @@ describe('OpenAI finance categorization', () => {
     });
     expect(providerFetch).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['max_output_tokens', 'max_output_tokens'],
+    ['content_filter', 'content_filter'],
+    ['unknown', 'private-provider-reason'],
+  ])(
+    'logs only safe diagnostics for a terminal incomplete response (%s)',
+    async (incompleteReason, providerReason) => {
+      const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+      secretsService.set(
+        SecretName.openai_apiKey,
+        'private-api-key',
+        'test-file-id',
+      );
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValueOnce(
+            new Response(null, {
+              status: 503,
+              headers: { 'Retry-After': '0' },
+            }),
+          )
+          .mockResolvedValueOnce(
+            Response.json({
+              id: 'private-provider-id',
+              status: 'incomplete',
+              incomplete_details: { reason: providerReason },
+              output_text: 'private-provider-output',
+            }),
+          ),
+      );
+
+      const response = await supertest(handlers)
+        .post('/categorize')
+        .set('X-Actual-File-Id', 'test-file-id')
+        .set('x-actual-token', 'valid-token')
+        .send({
+          ...request,
+          categorization_instruction: 'private-instruction',
+          candidates: [
+            {
+              ...request.candidates[0],
+              candidate_id: 'private-candidate-id',
+              description: 'private-description',
+              receipt: {
+                merchant: 'private-merchant',
+                transcript: 'private-receipt',
+              },
+            },
+          ],
+        });
+
+      expect(response.statusCode).toBe(502);
+      expect(response.body).toEqual({
+        status: 'error',
+        reason: 'provider-incomplete',
+      });
+      expect(warn.mock.calls).toEqual([
+        [
+          'Finance categorization failed',
+          {
+            timestamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+            reason: 'provider-incomplete',
+            statusCode: 502,
+            batchSize: 1,
+            upstreamStatus: 200,
+            attempt: 2,
+            incompleteReason,
+          },
+        ],
+      ]);
+    },
+  );
 
   it('maps provider model-list HTTP and parsing failures clearly', async () => {
     await expect(
@@ -732,7 +808,11 @@ describe('OpenAI finance categorization', () => {
         fetchFunction,
         sleep,
       }),
-    ).resolves.toEqual({ error: 'provider-unavailable' });
+    ).resolves.toEqual({
+      error: 'provider-unavailable',
+      attempt: 3,
+      upstreamStatus: 503,
+    });
     expect(fetchFunction).toHaveBeenCalledTimes(3);
     expect(sleep).toHaveBeenCalledTimes(2);
   });

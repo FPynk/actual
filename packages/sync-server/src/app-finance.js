@@ -563,6 +563,13 @@ export async function requestOpenAiCategorization(
   for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
+    let upstreamStatus = null;
+    const failure = (error, details) => ({
+      error,
+      attempt: attempt + 1,
+      upstreamStatus,
+      ...details,
+    });
     try {
       const response = await fetchFunction(
         'https://api.openai.com/v1/responses',
@@ -576,6 +583,9 @@ export async function requestOpenAiCategorization(
           body: JSON.stringify(body),
         },
       );
+      upstreamStatus = Number.isInteger(response.status)
+        ? response.status
+        : null;
       if (!response.ok) {
         const isRetryable =
           response.status === 429 ||
@@ -586,44 +596,51 @@ export async function requestOpenAiCategorization(
           continue;
         }
         if (response.status === 401 || response.status === 403) {
-          return { error: 'provider-authentication-failed' };
+          return failure('provider-authentication-failed');
         }
         if (response.status === 429) {
-          return {
-            error: 'provider-rate-limited',
+          return failure('provider-rate-limited', {
             retryAfterSeconds: Math.max(1, Math.ceil(retryDelayMs / 1_000)),
-          };
+          });
         }
-        return {
-          error: isRetryable
-            ? 'provider-unavailable'
-            : 'provider-request-failed',
-        };
+        return failure(
+          isRetryable ? 'provider-unavailable' : 'provider-request-failed',
+        );
       }
       let responseBody;
       try {
         responseBody = await response.json();
       } catch {
-        return { error: 'invalid-provider-response' };
+        return failure('invalid-provider-response');
       }
       const parsedResponse = parseProposals(
         responseBody,
         request.candidateIds,
         request.categoryIds,
       );
-      if ('error' in parsedResponse) return parsedResponse;
+      if ('error' in parsedResponse) {
+        if (parsedResponse.error === 'provider-incomplete') {
+          const reason = responseBody?.incomplete_details?.reason;
+          return failure(parsedResponse.error, {
+            incompleteReason:
+              reason === 'max_output_tokens' || reason === 'content_filter'
+                ? reason
+                : 'unknown',
+          });
+        }
+        return failure(parsedResponse.error);
+      }
       return { ...parsedResponse, usage: getUsage(responseBody) };
     } catch (error) {
       if (attempt < 2) {
         await sleep(Math.min(maximumRetryDelayMs, 250 * 2 ** attempt));
         continue;
       }
-      return {
-        error:
-          error instanceof Error && error.name === 'AbortError'
-            ? 'provider-timeout'
-            : 'provider-unavailable',
-      };
+      return failure(
+        error instanceof Error && error.name === 'AbortError'
+          ? 'provider-timeout'
+          : 'provider-unavailable',
+      );
     } finally {
       clearTimeout(timeout);
     }
@@ -725,6 +742,17 @@ app.post('/categorize', async (req, res) => {
           : result.error === 'provider-timeout'
             ? 504
             : 502;
+      console.warn('Finance categorization failed', {
+        timestamp: new Date().toISOString(),
+        reason: result.error,
+        statusCode,
+        batchSize: request.candidates.length,
+        upstreamStatus: result.upstreamStatus,
+        attempt: result.attempt,
+        ...(result.incompleteReason && {
+          incompleteReason: result.incompleteReason,
+        }),
+      });
       res.status(statusCode).send({ status: 'error', reason: result.error });
       return;
     }
