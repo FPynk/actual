@@ -360,14 +360,16 @@ async function configureCategorizationReviewFixture(
   {
     inspectRequest,
     categoryName,
+    noSuggestionForDescription,
   }: {
     inspectRequest?: (request: unknown) => void;
     categoryName?: string;
+    noSuggestionForDescription?: string;
   } = {},
 ) {
   await page.route('**/finance/categorize', async route => {
     const request = route.request().postDataJSON() as {
-      candidates: Array<{ candidate_id: string }>;
+      candidates: Array<{ candidate_id: string; description?: string }>;
       categories: Array<{ category_id: string }>;
     };
     inspectRequest?.(request);
@@ -375,13 +377,20 @@ async function configureCategorizationReviewFixture(
       contentType: 'application/json',
       body: JSON.stringify({
         data: {
-          proposals: request.candidates.map(candidate => ({
-            candidate_id: candidate.candidate_id,
-            category_id: request.categories[0].category_id,
-            confidence: 'high',
-            explanation:
-              'A deliberately long deterministic explanation must remain separate from the current category and category control.',
-          })),
+          proposals: request.candidates.map(candidate => {
+            const shouldAbstain =
+              noSuggestionForDescription !== undefined &&
+              candidate.description === noSuggestionForDescription;
+            return {
+              candidate_id: candidate.candidate_id,
+              category_id: shouldAbstain
+                ? null
+                : request.categories[0].category_id,
+              confidence: shouldAbstain ? 'low' : 'high',
+              explanation:
+                'A deliberately long deterministic explanation must remain separate from the current category and category control.',
+            };
+          }),
           usage: null,
         },
         status: 'ok',
@@ -994,6 +1003,75 @@ test.describe('Native finance workflows', () => {
     ).toBeVisible();
     await dialog.getByRole('button', { name: 'Done' }).click();
     await expect(accountPage.accountBalance).toHaveText(balance ?? '');
+  });
+
+  test('filters missing AI suggestions and lets the user fill them in', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const withoutSuggestion = 'Merchant with no suggestion';
+    const withSuggestion = 'Grocery store with a suggestion';
+    await configureCategorizationReviewFixture(page, {
+      categoryName: 'Food',
+      noSuggestionForDescription: withoutSuggestion,
+    });
+    for (const payee of [withoutSuggestion, withSuggestion]) {
+      await accountPage.createSingleTransaction({
+        date: '01/01/2017',
+        debit: '12.34',
+        payee,
+      });
+    }
+    await page.getByRole('button', { name: 'Auto-categorize' }).click();
+    await page
+      .getByRole('button', { name: 'Review eligible transactions' })
+      .click();
+    await page
+      .getByRole('checkbox', {
+        name: 'I understand and want to generate suggestions for this run',
+      })
+      .check();
+    await page.getByRole('button', { name: 'Generate suggestions' }).click();
+
+    const dialog = page.getByRole('dialog');
+    const reviewRows = dialog.getByTestId('categorization-review-row');
+    await expect(reviewRows).toHaveCount(2);
+    await expect(
+      dialog.getByRole('button', { name: 'Apply 1 categories' }),
+    ).toBeEnabled();
+    await dialog.screenshot({
+      path: test.info().outputPath('fin-119-before.png'),
+    });
+    const filter = dialog.getByRole('checkbox', {
+      name: 'Show only rows with no suggested category',
+    });
+    await filter.check({ timeout: 5000 });
+    await expect(reviewRows).toHaveCount(1);
+    await expect(
+      reviewRows.getByText(withoutSuggestion, { exact: true }),
+    ).toBeVisible();
+    await expect(dialog.getByText(/hidden by this filter: 1/)).toBeVisible();
+    await dialog.screenshot({
+      path: test.info().outputPath('fin-119-after.png'),
+    });
+
+    await reviewRows.locator('[id^="categorization-category-"]').click();
+    await page.getByRole('menu').getByText('Food', { exact: true }).click();
+    await expect(
+      dialog.getByText('No rows without a suggested category.'),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: 'Apply 2 categories' }),
+    ).toBeEnabled();
+    await filter.uncheck();
+    await expect(reviewRows).toHaveCount(2);
+    await expect(
+      reviewRows.getByRole('checkbox', { checked: true }),
+    ).toHaveCount(2);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(
+      accountPage.transactionTableRow
+        .getByTestId('category')
+        .filter({ hasText: 'Categorize' }),
+    ).toHaveCount(2);
   });
 
   test('uses checked transactions from either auto-categorize entry point', async () => {

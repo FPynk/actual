@@ -192,6 +192,10 @@ export function AutoCategorizeModal({
   > | null>(null);
   const [reviewRows, setReviewRows] = useState<ReviewRow[]>([]);
   const [reviewPage, setReviewPage] = useState(0);
+  const [
+    showOnlyWithoutSuggestedCategory,
+    setShowOnlyWithoutSuggestedCategory,
+  ] = useState(false);
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(
     new Set(),
   );
@@ -510,12 +514,19 @@ export function AutoCategorizeModal({
     ['', t('No category')],
     ...allowedCategories.map(category => [category.id, category.name] as const),
   ];
+  const filteredReviewRows = showOnlyWithoutSuggestedCategory
+    ? reviewRows.filter(row => row.proposal.categoryId === null)
+    : reviewRows;
   const reviewPageCount = Math.ceil(
-    reviewRows.length / categorizationReviewPageSize,
+    filteredReviewRows.length / categorizationReviewPageSize,
   );
-  const visibleReviewRows = reviewRows.slice(
-    reviewPage * categorizationReviewPageSize,
-    (reviewPage + 1) * categorizationReviewPageSize,
+  const currentReviewPage = Math.min(
+    reviewPage,
+    Math.max(0, reviewPageCount - 1),
+  );
+  const visibleReviewRows = filteredReviewRows.slice(
+    currentReviewPage * categorizationReviewPageSize,
+    (currentReviewPage + 1) * categorizationReviewPageSize,
   );
 
   return (
@@ -777,8 +788,33 @@ export function AutoCategorizeModal({
                       setSelectedCandidateIds(new Set(selectableCandidateIds))
                     }
                   >
-                    <Trans>Select all</Trans>
+                    {showOnlyWithoutSuggestedCategory
+                      ? t('Select all across the review')
+                      : t('Select all')}
                   </Button>
+                </View>
+                <View style={{ gap: 8 }}>
+                  <LabeledCheckbox
+                    id="categorization-only-no-suggested-category"
+                    checked={showOnlyWithoutSuggestedCategory}
+                    onChange={event => {
+                      setShowOnlyWithoutSuggestedCategory(
+                        event.currentTarget.checked,
+                      );
+                      setReviewPage(0);
+                    }}
+                  >
+                    <Trans>Show only rows with no suggested category</Trans>
+                  </LabeledCheckbox>
+                  {showOnlyWithoutSuggestedCategory &&
+                    selectedProposalCount > 0 && (
+                      <Text aria-live="polite">
+                        {t(
+                          'Selected suggestions hidden by this filter: {{count}}. Apply includes them.',
+                          { count: selectedProposalCount },
+                        )}
+                      </Text>
+                    )}
                 </View>
                 <View
                   data-testid="categorization-review-list"
@@ -791,6 +827,11 @@ export function AutoCategorizeModal({
                     overflowY: 'auto',
                   }}
                 >
+                  {filteredReviewRows.length === 0 && (
+                    <Text role="status" style={{ padding: 12 }}>
+                      <Trans>No rows without a suggested category.</Trans>
+                    </Text>
+                  )}
                   {visibleReviewRows.map(row => {
                     const isSelected = selectedCandidateIds.has(
                       row.candidate.candidateId,
@@ -986,20 +1027,20 @@ export function AutoCategorizeModal({
                     }}
                   >
                     <Button
-                      isDisabled={reviewPage === 0}
-                      onPress={() => setReviewPage(page => page - 1)}
+                      isDisabled={currentReviewPage === 0}
+                      onPress={() => setReviewPage(currentReviewPage - 1)}
                     >
                       <Trans>Previous</Trans>
                     </Button>
                     <Text>
                       {t('Page {{page}} of {{pageCount}}', {
-                        page: reviewPage + 1,
+                        page: currentReviewPage + 1,
                         pageCount: reviewPageCount,
                       })}
                     </Text>
                     <Button
-                      isDisabled={reviewPage + 1 >= reviewPageCount}
-                      onPress={() => setReviewPage(page => page + 1)}
+                      isDisabled={currentReviewPage + 1 >= reviewPageCount}
+                      onPress={() => setReviewPage(currentReviewPage + 1)}
                     >
                       <Trans>Next</Trans>
                     </Button>
