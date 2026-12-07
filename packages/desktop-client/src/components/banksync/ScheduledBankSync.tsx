@@ -51,9 +51,10 @@ export function normalizeBankSyncSchedule(
 
   return {
     enabled: schedule?.enabled ?? defaultBankSyncSchedule.enabled,
-    intervalMinutes: supportsInterval && intervalMinutes !== undefined
-      ? intervalMinutes
-      : defaultBankSyncSchedule.intervalMinutes,
+    intervalMinutes:
+      supportsInterval && intervalMinutes !== undefined
+        ? intervalMinutes
+        : defaultBankSyncSchedule.intervalMinutes,
     accountIds: schedule?.accountIds ?? defaultBankSyncSchedule.accountIds,
     lastResult: schedule?.lastResult,
   };
@@ -245,6 +246,14 @@ export function ScheduledBankSyncSettings() {
             background server job.
           </Trans>
         </Text>
+        {schedule.enabled && (
+          <Text style={{ color: theme.pageTextSubdued }}>
+            <Trans>
+              This schedule takes precedence over automatic syncing on this
+              device.
+            </Trans>
+          </Text>
+        )}
       </View>
 
       <LabeledCheckbox

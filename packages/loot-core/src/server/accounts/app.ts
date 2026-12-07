@@ -26,6 +26,7 @@ import { amountToInteger } from '#shared/util';
 import type { ImportTransactionsOpts } from '#types/api-handlers';
 import type {
   AccountEntity,
+  AccountGroupEntity,
   BankSyncProviderStatus,
   BankSyncStatus,
   CategoryEntity,
@@ -95,12 +96,16 @@ async function updateAccount({
   id,
   name,
   last_reconciled,
-}: Pick<AccountEntity, 'id' | 'name'> &
-  Partial<Pick<AccountEntity, 'last_reconciled'>>) {
+  account_group_id,
+}: Pick<AccountEntity, 'id'> &
+  Partial<
+    Pick<AccountEntity, 'name' | 'last_reconciled' | 'account_group_id'>
+  >) {
   await db.update('accounts', {
     id,
-    name,
+    ...(name !== undefined && { name }),
     ...(last_reconciled && { last_reconciled }),
+    ...(account_group_id !== undefined && { account_group_id }),
   });
   return {};
 }
@@ -129,6 +134,7 @@ async function getAccounts(): Promise<AccountEntity[]> {
         account_sync_source: dbAccount.account_sync_source ?? null,
         last_sync: dbAccount.last_sync ?? null,
         bank_sync_status: dbAccount.bank_sync_status ?? null,
+        account_group_id: dbAccount.account_group_id ?? null,
       }) satisfies AccountEntity,
   );
 }
@@ -297,6 +303,7 @@ async function linkSimpleFinAccount({
     bank.bank_id,
     startingDate,
     startingBalance,
+    getPrefs()?.cloudFileId,
   );
 
   await handleSyncResponse(syncRes, id);
@@ -552,35 +559,55 @@ async function createAccount({
   balance = 0,
   offBudget = false,
   closed = false,
+  accountGroupId,
+  newAccountGroupName,
 }: {
   name: string;
   balance?: number | undefined;
   offBudget?: boolean | undefined;
   closed?: boolean | undefined;
+  accountGroupId?: AccountGroupEntity['id'] | null | undefined;
+  newAccountGroupName?: AccountGroupEntity['name'] | undefined;
 }) {
-  const id: AccountEntity['id'] = await db.insertAccount({
-    name,
-    offbudget: offBudget ? 1 : 0,
-    closed: closed ? 1 : 0,
-  });
+  let id: AccountEntity['id'] | undefined;
 
-  await db.insertPayee({
-    name: '',
-    transfer_acct: id,
-  });
+  await batchMessages(async () => {
+    const groupName = newAccountGroupName?.trim();
+    const groupId =
+      groupName != null && groupName !== ''
+        ? await db.insertAccountGroup({ name: groupName })
+        : accountGroupId;
 
-  if (balance != null && balance !== 0) {
-    const payee = await getStartingBalancePayee();
-
-    await db.insertTransaction({
-      account: id,
-      amount: amountToInteger(balance),
-      category: offBudget ? null : payee.category,
-      payee: payee.id,
-      date: monthUtils.currentDay(),
-      cleared: true,
-      starting_balance_flag: true,
+    const accountId: AccountEntity['id'] = await db.insertAccount({
+      name,
+      offbudget: offBudget ? 1 : 0,
+      closed: closed ? 1 : 0,
+      ...(groupId != null && { account_group_id: groupId }),
     });
+    id = accountId;
+
+    await db.insertPayee({
+      name: '',
+      transfer_acct: accountId,
+    });
+
+    if (balance != null && balance !== 0) {
+      const payee = await getStartingBalancePayee();
+
+      await db.insertTransaction({
+        account: accountId,
+        amount: amountToInteger(balance),
+        category: offBudget ? null : payee.category,
+        payee: payee.id,
+        date: monthUtils.currentDay(),
+        cleared: true,
+        starting_balance_flag: true,
+      });
+    }
+  });
+
+  if (id == null) {
+    throw new Error('The account was not created');
   }
 
   return id;
@@ -705,11 +732,13 @@ async function reopenAccount({ id }: { id: AccountEntity['id'] }) {
 async function moveAccount({
   id,
   targetId,
+  accountGroupId,
 }: {
   id: AccountEntity['id'];
   targetId: AccountEntity['id'] | null;
+  accountGroupId?: AccountGroupEntity['id'] | null;
 }) {
-  await db.moveAccount(id, targetId);
+  await db.moveAccount(id, targetId, accountGroupId);
 }
 
 async function setSecret({
@@ -784,6 +813,8 @@ async function checkSecret(name: string) {
 }
 
 let stopPolling = false;
+// Identifies the newest polling loop, so starting a new one ends the old one.
+let currentPollId = 0;
 
 async function pollGoCardlessWebToken({
   requisitionId,
@@ -793,23 +824,33 @@ async function pollGoCardlessWebToken({
   const userToken = await asyncStorage.getItem('user-token');
   if (!userToken) return { error: 'unknown' };
 
-  const startTime = Date.now();
-  stopPolling = false;
+  const pollId = ++currentPollId;
+  // A stopped poll (modal closed) ends silently. A poll replaced by a newer one
+  // still reports back, so whoever is waiting on it is never left hanging.
+  const endIfCancelled = (
+    cb: (data: { status: 'unknown'; message?: string }) => void,
+  ) => {
+    if (stopPolling) {
+      return true;
+    }
+    if (pollId !== currentPollId) {
+      cb({ status: 'unknown', message: 'Linking was restarted' });
+      return true;
+    }
+    return false;
+  };
 
+  // There is deliberately no overall timeout: some banks take longer than any
+  // fixed limit to answer GoCardless. The user can stop the wait by closing the
+  // modal, which calls `stopGoCardlessWebTokenPolling`.
   async function getData(
     cb: (
       data:
-        | { status: 'timeout' }
         | { status: 'unknown'; message?: string }
         | { status: 'success'; data: GoCardlessToken },
     ) => void,
   ) {
-    if (stopPolling) {
-      return;
-    }
-
-    if (Date.now() - startTime >= 1000 * 60 * 10) {
-      cb({ status: 'timeout' });
+    if (endIfCancelled(cb)) {
       return;
     }
 
@@ -818,15 +859,37 @@ async function pollGoCardlessWebToken({
       throw new Error('Failed to get server config.');
     }
 
-    const data = await post(
-      serverConfig.GOCARDLESS_SERVER + '/get-accounts',
-      {
-        requisitionId,
-      },
-      {
-        'X-ACTUAL-TOKEN': userToken,
-      },
-    );
+    let data;
+    try {
+      data = await post(
+        serverConfig.GOCARDLESS_SERVER + '/get-accounts',
+        {
+          requisitionId,
+        },
+        {
+          'X-ACTUAL-TOKEN': userToken,
+        },
+      );
+    } catch (error) {
+      if (endIfCancelled(cb)) {
+        return;
+      }
+
+      // Without a timeout, a failed request must end the wait instead of
+      // leaving the modal spinning forever.
+      logger.error('Failed polling gocardless account linking:', error);
+      cb({
+        status: 'unknown',
+        message: error instanceof Error ? error.message : undefined,
+      });
+      return;
+    }
+
+    // The user may have closed the modal or started a new attempt while the
+    // request was in flight.
+    if (endIfCancelled(cb)) {
+      return;
+    }
 
     if (data) {
       if (data.error_code) {
@@ -844,11 +907,6 @@ async function pollGoCardlessWebToken({
     void getData(data => {
       if (data.status === 'success') {
         resolve({ data: data.data });
-        return;
-      }
-
-      if (data.status === 'timeout') {
-        resolve({ error: data.status });
         return;
       }
 
@@ -886,7 +944,7 @@ async function goCardlessStatus() {
   );
 }
 
-async function simpleFinStatus() {
+async function simpleFinStatus(): Promise<BankSyncProviderStatus> {
   const userToken = await asyncStorage.getItem('user-token');
 
   if (!userToken) {
@@ -898,11 +956,13 @@ async function simpleFinStatus() {
     throw new Error('Failed to get server config.');
   }
 
+  const fileId = getPrefs()?.cloudFileId;
   return post(
     serverConfig.SIMPLEFIN_SERVER + '/status',
     {},
     {
       'X-ACTUAL-TOKEN': userToken,
+      ...(fileId ? { 'X-Actual-File-Id': fileId } : {}),
     },
   );
 }
@@ -963,12 +1023,14 @@ async function simpleFinAccounts() {
     throw new Error('Failed to get server config.');
   }
 
+  const fileId = getPrefs()?.cloudFileId;
   try {
     return await post(
       serverConfig.SIMPLEFIN_SERVER + '/accounts',
       {},
       {
         'X-ACTUAL-TOKEN': userToken,
+        ...(fileId ? { 'X-Actual-File-Id': fileId } : {}),
       },
       60000,
     );
@@ -1079,12 +1141,14 @@ async function enableBankingStartAuth({
   redirectUrl,
   maxConsentValidity,
   psuType = 'personal',
+  returnToApp,
 }: {
   aspspId: string;
   country: string;
   redirectUrl: string;
   maxConsentValidity?: number;
   psuType?: 'personal' | 'business';
+  returnToApp?: boolean;
 }) {
   const userToken = await asyncStorage.getItem('user-token');
 
@@ -1111,9 +1175,14 @@ async function enableBankingStartAuth({
     serverConfig.ENABLEBANKING_SERVER + '/start-auth',
     {
       aspsp: { name: aspspId, country },
-      redirectUrl,
+      // The mobile apps have no web origin the bank could redirect to, so
+      // they finish on the server, which then sends the user back to the app.
+      redirectUrl: returnToApp
+        ? serverConfig.ENABLEBANKING_SERVER + '/auth_callback'
+        : redirectUrl,
       maxConsentValidity,
       psuType,
+      returnToApp,
     },
     {
       'X-ACTUAL-TOKEN': userToken,
@@ -1239,10 +1308,17 @@ async function getGoCardlessBanks(country: string) {
 async function createGoCardlessWebToken({
   institutionId,
   accessValidForDays,
+  returnToApp,
 }: {
   institutionId: string;
   accessValidForDays: number;
+  returnToApp?: boolean;
 }) {
+  // A new linking attempt starts here. Clearing the stop flag at this point
+  // (rather than when polling starts) keeps a close that arrives while this
+  // request is pending, so the poll that follows does not run.
+  stopPolling = false;
+
   const userToken = await asyncStorage.getItem('user-token');
 
   if (!userToken) {
@@ -1260,6 +1336,7 @@ async function createGoCardlessWebToken({
       {
         institutionId,
         accessValidForDays,
+        returnToApp,
       },
       {
         'X-ACTUAL-TOKEN': userToken,
@@ -1271,7 +1348,7 @@ async function createGoCardlessWebToken({
   }
 }
 
-type SyncResponse = {
+export type SyncResponse = {
   newTransactions: Array<TransactionEntity['id']>;
   matchedTransactions: Array<TransactionEntity['id']>;
   updatedAccounts: Array<AccountEntity['id']>;
@@ -1406,8 +1483,21 @@ function getBankSyncStatusFromError(
       return 'timed-out';
     }
 
+    if (err.category === 'SERVER_DOWN') {
+      return 'server-down';
+    }
+
     if (err.category === 'ACCOUNT_MISSING') {
       return 'account-missing';
+    }
+
+    if (
+      err.category === 'GOCARDLESS_NOT_CONFIGURED' ||
+      err.category === 'NOT_CONFIGURED' ||
+      err.code === 'GOCARDLESS_NOT_CONFIGURED' ||
+      err.code === 'NOT_CONFIGURED'
+    ) {
+      return 'not-configured';
     }
   }
 
@@ -1547,6 +1637,7 @@ async function simpleFinBatchSync({
         id: a.id,
         account_id: a.account_id || null,
       })),
+      getPrefs()?.cloudFileId,
     );
     for (const syncResponse of syncResponses) {
       const account = accounts.find(a => a.id === syncResponse.accountId);
@@ -1643,16 +1734,25 @@ async function importTransactions({
     throw APIError('transactions-import: accountId must be an id');
   }
 
+  const payeeNameNormalization = opts?.payeeNameNormalization ?? 'title-case';
+  if (!bankSync.PAYEE_NAME_NORMALIZATIONS.includes(payeeNameNormalization)) {
+    throw APIError(
+      `transactions-import: payeeNameNormalization must be one of ${bankSync.PAYEE_NAME_NORMALIZATIONS.join(
+        ', ',
+      )}, got '${String(payeeNameNormalization)}'`,
+    );
+  }
+
   try {
     const reconciled = await bankSync.reconcileTransactions(
       accountId,
       transactions,
-      false,
-      true,
-      isPreview,
-      opts?.defaultCleared,
-      false,
-      opts?.reimportDeleted,
+      {
+        isPreview,
+        defaultCleared: opts?.defaultCleared,
+        reimportDeleted: opts?.reimportDeleted,
+        payeeNameNormalization,
+      },
     );
     return {
       errors: [],

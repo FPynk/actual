@@ -25,6 +25,12 @@ import {
 import { FinancialText } from '#components/FinancialText';
 import { PrivacyFilter } from '#components/PrivacyFilter';
 import { useRechartsAnimation } from '#components/reports/chart-theme';
+import {
+  COMPACT_X_AXIS_FONT_SIZE,
+  COMPACT_X_AXIS_HEIGHT,
+  COMPACT_X_AXIS_TICK_SIZE,
+  hasRoomForCompactXAxis,
+} from '#components/reports/compactXAxis';
 import { Container } from '#components/reports/Container';
 import { getCustomTick } from '#components/reports/getCustomTick';
 import { numberFormatterTooltip } from '#components/reports/numberFormatter';
@@ -94,6 +100,7 @@ const CustomTooltip = ({
           zIndex: 1000,
           pointerEvents: 'none',
           borderRadius: 2,
+          // oxlint-disable-next-line actual/no-color-literals
           boxShadow: '0 1px 6px rgba(0, 0, 0, .20)',
           backgroundColor: theme.menuBackground,
           color: theme.menuItemText,
@@ -190,13 +197,16 @@ export function LineGraph({
     .map(c => c[balanceTypeOp])
     .reduce((acc, cur) => (Math.abs(cur) > Math.abs(acc) ? cur : acc), 0);
 
-  const leftMargin = Math.abs(largestValue) > 1000000 ? 20 : 5;
+  // The wide margin only makes room for the Y axis labels, which are not
+  // drawn in compact (dashboard) mode, so skip it there. The base margin
+  // of 5 stays so the line and dots don't clip at the left edge.
+  const leftMargin = !compact && Math.abs(largestValue) > 1000000 ? 20 : 5;
 
   const trendLines = showTrendLines
     ? computeTrendLines(data.intervalData, data.legend)
     : [];
 
-  const onShowActivity = (id, payload, uncategorizedId) => {
+  const onShowActivity = (id, payload, uncategorizedId, bucketTagNames) => {
     showActivity({
       navigate,
       categories,
@@ -211,6 +221,8 @@ export function LineGraph({
       field: groupBy.toLowerCase(),
       id,
       uncategorizedId,
+      bucketTagNames,
+      scopeTagNames: data.scopeTagNames,
       interval,
     });
   };
@@ -231,7 +243,13 @@ export function LineGraph({
               width={width}
               height={height}
               data={data.intervalData}
-              margin={{ top: 10, right: 10, left: leftMargin, bottom: 10 }}
+              margin={{
+                top: 10,
+                right: 10,
+                left: leftMargin,
+                // The compact axis brings its own spacing below the lines
+                bottom: compact && hasRoomForCompactXAxis(height) ? 0 : 10,
+              }}
               style={{ cursor: pointer }}
             >
               {showTooltip && (
@@ -249,13 +267,22 @@ export function LineGraph({
                 />
               )}
               {!compact && <CartesianGrid strokeDasharray="3 3" />}
-              {!compact && (
-                <XAxis
-                  dataKey="date"
-                  tick={{ fill: theme.pageText }}
-                  tickLine={{ stroke: theme.pageText }}
-                />
-              )}
+              <XAxis
+                dataKey="date"
+                hide={compact && !hasRoomForCompactXAxis(height)}
+                {...(compact && {
+                  height: COMPACT_X_AXIS_HEIGHT,
+                  tickSize: COMPACT_X_AXIS_TICK_SIZE,
+                  tickMargin: 1,
+                  interval: 'preserveStartEnd',
+                  minTickGap: 10,
+                })}
+                tick={{
+                  fill: theme.pageText,
+                  ...(compact && { fontSize: COMPACT_X_AXIS_FONT_SIZE }),
+                }}
+                tickLine={{ stroke: theme.pageText }}
+              />
               {!compact && (
                 <YAxis
                   tickFormatter={value =>
@@ -307,6 +334,7 @@ export function LineGraph({
                           entry.id,
                           payload,
                           entry.uncategorizedId,
+                          entry.bucketTagNames,
                         ),
                     }}
                   />

@@ -15,6 +15,7 @@ const translationsDirectory = path.join(
 
 function parseBuildBrowserArguments(argumentsToParse) {
   let skipTranslations = false;
+  let task = 'build:browser';
 
   for (const argument of argumentsToParse) {
     if (argument === '--skip-translations') {
@@ -22,10 +23,15 @@ function parseBuildBrowserArguments(argumentsToParse) {
       continue;
     }
 
+    if (argument === '--mobile') {
+      task = 'build:mobile';
+      continue;
+    }
+
     throw new Error(`Unknown argument: ${argument}`);
   }
 
-  return { skipTranslations };
+  return { skipTranslations, task };
 }
 
 function runCommand(command, argumentsToRun, options = {}) {
@@ -69,14 +75,14 @@ function buildBrowser({
   run = runCommand,
   directoryExists = existsSync,
 } = {}) {
-  const { skipTranslations } = parseBuildBrowserArguments(argumentsToParse);
+  const { skipTranslations, task } = parseBuildBrowserArguments(argumentsToParse);
 
   if (!skipTranslations) {
     updateTranslations(run, rootDirectory, directoryExists);
   }
 
   run(process.platform === 'win32' ? 'lage.cmd' : 'lage', [
-    'build:browser',
+    task,
     '--to=@actual-app/web',
   ], { cwd: rootDirectory });
 }

@@ -1,4 +1,8 @@
-import { getUnsafeZipMeta, toMB } from '@actual-app/core/shared/errors';
+import {
+  getUnsafeZipMeta,
+  isDatabaseSchemaMismatch,
+  toMB,
+} from '@actual-app/core/shared/errors';
 import type { UnsafeZipMeta } from '@actual-app/core/shared/errors';
 import { t } from 'i18next';
 
@@ -85,21 +89,6 @@ export function getUploadError({ reason, meta }: ErrorWithMeta) {
   }
 }
 
-function isDatabaseSchemaMismatch(meta?: unknown): boolean {
-  if (
-    meta &&
-    typeof meta === 'object' &&
-    'error' in meta &&
-    meta.error &&
-    typeof meta.error === 'object' &&
-    'message' in meta.error &&
-    typeof meta.error.message === 'string'
-  ) {
-    return /no such (column|table)/i.test(meta.error.message);
-  }
-  return false;
-}
-
 function getSchemaMismatchError() {
   return t(
     'This budget could not be loaded because it uses a newer database schema than this version of Actual supports. Make sure you are using the latest version, then try again.',
@@ -128,6 +117,10 @@ export function getDownloadError({
     case 'invalid-meta-file':
       return t(
         'Downloaded file is invalid, sorry! Visit https://actualbudget.org/contact/ for support.',
+      );
+    case 'mismatched-cloud-file':
+      return t(
+        'The selected local budget does not match this cloud file. It has not been replaced.',
       );
     case 'zip-too-large': {
       const zipMeta = getUnsafeZipMeta(meta);
@@ -183,11 +176,33 @@ export function getTestKeyError({ reason }: ErrorWithMeta) {
       );
     case 'decrypt-failure':
       return t('Unable to decrypt file with this password. Please try again.');
+    case 'unsupported-key':
+      return t(
+        'This file is encrypted with a key this version of Actual does not support. Update Actual and try again.',
+      );
     default:
       return t(
         'Something went wrong trying to create a key, sorry! Visit https://actualbudget.org/contact/ for support.',
       );
   }
+}
+
+// The budget is kept in the browser's private file system and the browser
+// keeps Actual out of it, so a reload changes nothing. `browserError` is
+// what the browser answered, where it said anything
+export function getOpfsUnavailableError(
+  id: string,
+  browserError?: string | null,
+) {
+  const message = t(
+    'This browser is not letting Actual use its private file system, where budget "{{id}}" is kept. Nothing was deleted. Restarting the browser may fix it. If it does not, and the budget is on a sync server, delete this copy and download it again.',
+    { id },
+  );
+  return browserError
+    ? message +
+        ' ' +
+        t('The browser reported: {{browserError}}', { browserError })
+    : message;
 }
 
 export function getSyncError(error: string, id: string) {
@@ -201,6 +216,28 @@ export function getSyncError(error: string, id: string) {
   } else if (error === 'clock-drift') {
     return t(
       'Failed to sync because your device time differs too much from the server. Please check your device time settings and ensure they are correct.',
+    );
+  } else if (error === 'budget-in-use') {
+    return t(
+      'Budget "{{id}}" is already open in another tab or window of this browser. Close it there and try again.',
+      { id },
+    );
+  } else if (error === 'storage-migration-failed') {
+    return t(
+      'Moving budget "{{id}}" to the new browser storage failed. Nothing was deleted; open the budget again to retry.',
+      { id },
+    );
+  } else if (error === 'storage-unavailable') {
+    return t(
+      'Budget "{{id}}" is in storage this browser cannot reach right now. Nothing was deleted; reload the page and try again.',
+      { id },
+    );
+  } else if (error === 'opfs-unavailable') {
+    return getOpfsUnavailableError(id);
+  } else if (error === 'storage-lost') {
+    return t(
+      'This browser no longer has the local copy of budget "{{id}}". Browsers can discard it, mostly in private windows. If the budget is on a sync server, delete this copy and download it again; otherwise restore it from a backup.',
+      { id },
     );
   } else {
     return t('We had an unknown problem opening "{{id}}".', { id });

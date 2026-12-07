@@ -3,15 +3,22 @@ import { ErrorBoundary } from 'react-error-boundary';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { Button } from '@actual-app/components/button';
+import { SvgAdd } from '@actual-app/components/icons/v1';
+import {
+  SvgCalendar,
+  SvgSearchAlternate,
+} from '@actual-app/components/icons/v2';
 import { theme } from '@actual-app/components/theme';
+import { spacing } from '@actual-app/components/tokens';
 import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
 import { q } from '@actual-app/core/shared/query';
 import type { ScheduleEntity } from '@actual-app/core/types/models';
 
+import { ManagePage } from '#components/common/ManagePage';
+import { PageMenuButton } from '#components/common/PageMenuButton';
 import { Search } from '#components/common/Search';
 import { FeatureErrorFallback } from '#components/FeatureErrorFallback';
-import { Page } from '#components/Page';
 import { useSchedules } from '#hooks/useSchedules';
 import { pushModal } from '#modals/modalsSlice';
 import { useDispatch } from '#redux';
@@ -92,29 +99,54 @@ export function Schedules() {
 
   return (
     <ErrorBoundary FallbackComponent={FeatureErrorFallback}>
-      <Page header={t('Schedules')}>
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            padding: '0 0 15px',
-          }}
-        >
-          <View
-            style={{
-              flex: 1,
-              flexDirection: 'row',
-              justifyContent: 'flex-end',
-            }}
-          >
-            <Search
-              placeholder={t('Filter schedules…')}
-              value={filter}
-              onChange={setFilter}
-            />
+      <ManagePage
+        actions={
+          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+            <Button onPress={onReviewRecurring}>
+              <Trans>Review recurring payments</Trans>
+            </Button>
+            <Button variant="primary" onPress={onAdd}>
+              <SvgAdd
+                width={10}
+                height={10}
+                style={{ marginRight: spacing.xs }}
+              />
+              <Trans>Add new schedule</Trans>
+            </Button>
           </View>
-        </View>
-
+        }
+        search={
+          <Search
+            placeholder={t('Filter schedules…')}
+            width="100%"
+            value={filter}
+            onChange={setFilter}
+          />
+        }
+        menu={
+          <PageMenuButton<'discover' | 'upcoming-length'>
+            items={[
+              {
+                name: 'discover',
+                text: t('Find schedules'),
+                icon: SvgSearchAlternate,
+              },
+              {
+                name: 'upcoming-length',
+                text: t('Change upcoming length'),
+                icon: SvgCalendar,
+              },
+            ]}
+            onMenuSelect={name => {
+              if (name === 'discover') {
+                onDiscover();
+              } else {
+                onChangeUpcomingLength();
+              }
+            }}
+          />
+        }
+      >
         <SchedulesTable
           isLoading={isSchedulesLoading}
           schedules={schedules}
@@ -125,37 +157,7 @@ export function Schedules() {
           onAction={onAction}
           style={{ backgroundColor: theme.tableBackground }}
         />
-
-        <View
-          style={{
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            margin: '20px 0',
-            flexShrink: 0,
-          }}
-        >
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: '1em',
-            }}
-          >
-            <Button onPress={onDiscover}>
-              <Trans>Find schedules</Trans>
-            </Button>
-            <Button onPress={onReviewRecurring}>
-              <Trans>Review recurring payments</Trans>
-            </Button>
-            <Button onPress={onChangeUpcomingLength}>
-              <Trans>Change upcoming length</Trans>
-            </Button>
-          </View>
-          <Button variant="primary" onPress={onAdd}>
-            <Trans>Add new schedule</Trans>
-          </Button>
-        </View>
-      </Page>
+      </ManagePage>
     </ErrorBoundary>
   );
 }

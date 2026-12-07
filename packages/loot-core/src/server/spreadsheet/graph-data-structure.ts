@@ -1,4 +1,3 @@
-// @ts-strict-ignore
 export function Graph() {
   const graph = {
     addNode,
@@ -13,20 +12,20 @@ export function Graph() {
     getEdges,
   };
 
-  const edges = new Map();
-  const incomingEdges = new Map();
+  const edges = new Map<string, Set<string>>();
+  const incomingEdges = new Map<string, Set<string>>();
 
   function getEdges() {
     return { edges, incomingEdges };
   }
 
-  function addNode(node) {
+  function addNode(node: string) {
     edges.set(node, adjacent(node));
     incomingEdges.set(node, adjacentIncoming(node));
     return graph;
   }
 
-  function removeIncomingEdges(node) {
+  function removeIncomingEdges(node: string) {
     const incoming = adjacentIncoming(node);
     incomingEdges.set(node, new Set());
 
@@ -38,24 +37,24 @@ export function Graph() {
     }
   }
 
-  function removeNode(node) {
+  function removeNode(node: string) {
     removeIncomingEdges(node);
     edges.delete(node);
     incomingEdges.delete(node);
     return graph;
   }
 
-  function adjacent(node) {
-    return edges.get(node) || new Set();
+  function adjacent(node: string) {
+    return edges.get(node) || new Set<string>();
   }
 
-  function adjacentIncoming(node) {
-    return incomingEdges.get(node) || new Set();
+  function adjacentIncoming(node: string) {
+    return incomingEdges.get(node) || new Set<string>();
   }
 
   // Adds an edge from node u to node v.
   // Implicitly adds the nodes if they were not already added.
-  function addEdge(node1, node2) {
+  function addEdge(node1: string, node2: string) {
     addNode(node1);
     addNode(node2);
     adjacent(node1).add(node2);
@@ -66,7 +65,7 @@ export function Graph() {
   // Removes the edge from node u to node v.
   // Does not remove the nodes.
   // Does nothing if the edge does not exist.
-  function removeEdge(node1, node2) {
+  function removeEdge(node1: string, node2: string) {
     if (edges.has(node1)) {
       adjacent(node1).delete(node2);
     }
@@ -76,9 +75,9 @@ export function Graph() {
     return graph;
   }
 
-  function topologicalSort(sourceNodes) {
-    const visited = new Set();
-    const sorted = [];
+  function topologicalSort(sourceNodes: string[]) {
+    const visited = new Set<string>();
+    const sorted: string[] = [];
 
     sourceNodes.forEach(name => {
       if (!visited.has(name)) {
@@ -86,64 +85,54 @@ export function Graph() {
       }
     });
 
+    // Nodes are collected in post-order; reversed, that is a topological order.
+    sorted.reverse();
+
     return sorted;
   }
 
-  function topologicalSortIterable(name, visited, sorted) {
-    const stackTrace: StackItem[] = [];
+  // Uses an explicit stack so long dependency chains can't overflow the call
+  // stack. Nodes are marked visited on entry so a cycle can't loop forever.
+  function topologicalSortIterable(
+    name: string,
+    visited: Set<string>,
+    sorted: string[],
+  ) {
+    visited.add(name);
+    const stack = [createStackFrame(name)];
 
-    stackTrace.push({
-      count: -1,
-      value: name,
-      parent: '',
-      level: 0,
-    });
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
 
-    while (stackTrace.length > 0) {
-      const current = stackTrace.slice(-1)[0];
-
-      const adjacents = adjacent(current.value);
-      if (current.count === -1) {
-        current.count = adjacents.size;
+      let next: string | undefined;
+      while (frame.index < frame.neighbors.length) {
+        const neighbor = frame.neighbors[frame.index++];
+        if (!visited.has(neighbor)) {
+          next = neighbor;
+          break;
+        }
       }
 
-      if (current.count > 0) {
-        const iter = adjacents.values();
-        let cur = iter.next();
-        while (!cur.done) {
-          if (!visited.has(cur.value)) {
-            stackTrace.push({
-              count: -1,
-              parent: current.value,
-              value: cur.value,
-              level: current.level + 1,
-            });
-          } else {
-            current.count--;
-          }
-          cur = iter.next();
-        }
+      if (next !== undefined) {
+        visited.add(next);
+        stack.push(createStackFrame(next));
       } else {
-        if (!visited.has(current.value)) {
-          visited.add(current.value);
-          sorted.unshift(current.value);
-        }
-
-        const removed = stackTrace.pop();
-        for (let i = 0; i < stackTrace.length; i++) {
-          if (stackTrace[i].value === removed.parent) {
-            stackTrace[i].count--;
-          }
-        }
+        stack.pop();
+        sorted.push(frame.value);
       }
     }
   }
 
+  function createStackFrame(value: string): StackFrame {
+    const neighbors = [...adjacent(value)].reverse();
+    return { value, neighbors, index: 0 };
+  }
+
   function generateDOT() {
-    const edgeStrings = [];
+    const edgeStrings: string[] = [];
     edges.forEach(function (adj, edge) {
-      if (adj.length !== 0) {
-        edgeStrings.push(`${edge} -> {${adj.join(',')}}`);
+      if (adj.size !== 0) {
+        edgeStrings.push(`${edge} -> {${[...adj].join(',')}}`);
       }
     });
 
@@ -157,9 +146,8 @@ export function Graph() {
   return graph;
 }
 
-type StackItem = {
-  count: number;
+type StackFrame = {
   value: string;
-  parent: string;
-  level: number;
+  neighbors: string[];
+  index: number;
 };
