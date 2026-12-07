@@ -176,6 +176,11 @@ export function AutoCategorizeModal({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [includeCategorized, setIncludeCategorized] = useState(false);
+  const [includeReconciled, setIncludeReconciled] = useState(false);
+  const [preparedEligibility, setPreparedEligibility] = useState({
+    includeCategorized: false,
+    includeReconciled: false,
+  });
   const [acceptedDisclosure, setAcceptedDisclosure] = useState(false);
   const [preparedCandidates, setPreparedCandidates] = useState<
     PreparedCategorizationCandidate[]
@@ -248,10 +253,11 @@ export function AutoCategorizeModal({
       return;
     }
 
+    const eligibility = { includeCategorized, includeReconciled };
     try {
       const resolved = await prepareCategorizationScopeCandidates({
         scope: buildScope(),
-        includeCategorized,
+        ...eligibility,
         currency: normalizeCategorizationCurrencyCode(format.currency.code),
         decimalPlaces: format.currency.decimalPlaces,
         createCandidateId: uuidv4,
@@ -274,6 +280,7 @@ export function AutoCategorizeModal({
         return;
       }
       setPreparedCandidates(resolved.candidates);
+      setPreparedEligibility(eligibility);
       setSkippedCounts(resolved.skipped);
       setAcceptedDisclosure(false);
       setStage('consent');
@@ -427,7 +434,7 @@ export function AutoCategorizeModal({
     setStage('applying');
     try {
       const result = await send('finance-categorization-apply', {
-        includeCategorized,
+        ...preparedEligibility,
         proposals: selectedRows.map(row => ({
           categoryId: row.proposal.categoryId!,
           fingerprint: row.candidate.fingerprint,
@@ -554,6 +561,15 @@ export function AutoCategorizeModal({
                     </FormField>
                   </View>
                 )}
+                <LabeledCheckbox
+                  id="categorization-include-reconciled"
+                  checked={includeReconciled}
+                  onChange={event =>
+                    setIncludeReconciled(event.currentTarget.checked)
+                  }
+                >
+                  <Trans>Include reconciled transactions</Trans>
+                </LabeledCheckbox>
                 <LabeledCheckbox
                   id="categorization-include-categorized"
                   checked={includeCategorized}

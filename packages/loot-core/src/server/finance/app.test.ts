@@ -620,6 +620,109 @@ describe('native categorization apply', () => {
     await global.emptyDatabase()();
   });
 
+  it('only changes categories on opted-in reconciled rows and preserves the lock through undo', async () => {
+    const id = 'categorization-transaction';
+    const categorizedId = 'categorization-deposit';
+    await db.updateTransaction({
+      id,
+      reconciled: true,
+      cleared: true,
+      notes: 'Verified purchase',
+    });
+    await db.updateTransaction({
+      id: categorizedId,
+      category: 'categorization-groceries',
+      reconciled: true,
+      cleared: true,
+    });
+    const original = await db.getTransaction(id);
+    const originalCategorized = await db.getTransaction(categorizedId);
+    const proposals = [
+      {
+        transactionId: id,
+        categoryId: 'categorization-groceries',
+        fingerprint: categorizationFingerprint({
+          accountId: 'categorization-checking',
+          accountName: 'Checking',
+          amount: -2499,
+          categoryId: null,
+          date: '2026-08-02',
+          importedPayee: 'MARKET 123',
+          notes: 'Verified purchase',
+          payeeId: 'categorization-market',
+          payeeName: 'Market',
+          reconciled: true,
+          transactionId: id,
+        }),
+      },
+      {
+        transactionId: categorizedId,
+        categoryId: 'categorization-salary',
+        fingerprint: categorizationFingerprint({
+          accountId: 'categorization-checking',
+          accountName: 'Checking',
+          amount: 250_000,
+          categoryId: 'categorization-groceries',
+          date: '2026-08-03',
+          importedPayee: 'PAYROLL DEPOSIT',
+          payeeId: 'categorization-employer',
+          payeeName: 'Employer',
+          reconciled: true,
+          transactionId: categorizedId,
+        }),
+      },
+    ];
+    const apply = (
+      includeCategorized: boolean,
+      includeReconciled?: boolean,
+    ) => {
+      const options = { proposals, includeCategorized, includeReconciled };
+      return runHandler(app.handlers['finance-categorization-apply'], options);
+    };
+
+    expect(await apply(true)).toEqual({
+      appliedTransactionIds: [],
+      skipped: [
+        { transactionId: id, reason: 'reconciled' },
+        { transactionId: categorizedId, reason: 'reconciled' },
+      ],
+    });
+
+    expect(await apply(false, true)).toEqual({
+      appliedTransactionIds: [id],
+      skipped: [
+        { transactionId: categorizedId, reason: 'already-categorized' },
+      ],
+    });
+    expect(await db.getTransaction(id)).toEqual({
+      ...original,
+      category: 'categorization-groceries',
+    });
+    expect(await db.getTransaction(categorizedId)).toEqual(originalCategorized);
+    await runMutator(() => undo());
+    expect(await db.getTransaction(id)).toEqual(original);
+
+    expect(await apply(true, true)).toEqual({
+      appliedTransactionIds: [id, categorizedId],
+      skipped: [],
+    });
+    expect(await db.getTransaction(categorizedId)).toEqual({
+      ...originalCategorized,
+      category: 'categorization-salary',
+    });
+    await runMutator(() => undo());
+    expect(await db.getTransaction(id)).toEqual(original);
+    expect(await db.getTransaction(categorizedId)).toEqual(originalCategorized);
+  });
+
+  it('rejects a non-boolean reconciliation opt-in', async () => {
+    await expect(
+      Reflect.apply(app.handlers['finance-categorization-apply'], undefined, [
+        { includeCategorized: false, includeReconciled: 'true', proposals: [] },
+      ]),
+    ).rejects.toThrow('Invalid categorization apply request');
+  });
+
   it('applies a mixed outflow and inflow batch and restores both with one undo', async () => {
     const result = await runHandler(
       app.handlers['finance-categorization-apply'],

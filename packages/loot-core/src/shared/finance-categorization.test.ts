@@ -74,6 +74,70 @@ describe('finance categorization', () => {
     expect(includedResult.candidates).toHaveLength(2);
   });
 
+  it('uses independent opt-ins for reconciled and already categorized rows', () => {
+    const transactions = [
+      expense({ transactionId: 'open' }),
+      expense({ transactionId: 'locked', reconciled: true }),
+      expense({
+        transactionId: 'locked-categorized',
+        reconciled: true,
+        categoryId: 'groceries',
+      }),
+      expense({
+        transactionId: 'locked-transfer',
+        reconciled: true,
+        transferId: 'linked',
+      }),
+    ];
+    const prepare = (
+      includeReconciled: boolean,
+      includeCategorized: boolean,
+    ) => {
+      const options = {
+        transactions,
+        includeCategorized,
+        includeReconciled,
+        currency: 'USD',
+        decimalPlaces: 2,
+        createCandidateId: () => 'candidate',
+      };
+      return prepareCategorizationCandidates(options).candidates.map(
+        candidate => candidate.transactionId,
+      );
+    };
+
+    expect(prepare(false, false)).toEqual(['open']);
+    expect(prepare(false, true)).toEqual(['open']);
+    expect(prepare(true, false)).toEqual(['open', 'locked']);
+    expect(prepare(true, true)).toEqual([
+      'open',
+      'locked',
+      'locked-categorized',
+    ]);
+  });
+
+  it('does not apply an opted-in proposal if the reconciliation status changed after review', () => {
+    const reviewed = expense({ reconciled: true });
+    const options = {
+      proposals: [
+        {
+          transactionId: 'transaction-1',
+          categoryId: 'groceries',
+          fingerprint: categorizationFingerprint(reviewed),
+        },
+      ],
+      currentTransactions: [expense({ reconciled: false })],
+      allowedCategoryIds: new Set(['groceries']),
+      includeCategorized: false,
+      includeReconciled: true,
+    };
+
+    expect(planCategorizationApply(options)).toEqual({
+      updates: [],
+      skipped: [{ transactionId: 'transaction-1', reason: 'stale' }],
+    });
+  });
+
   it('includes Capital One-style separate debit and credit records while excluding zero-value and protected rows', () => {
     const transactions = [
       expense({ transactionId: 'capital-one-credit', amount: 250_000 }),

@@ -32,13 +32,16 @@ function readAllowedCategoryIds(serializedSettings: string | null): string[] {
 
 export async function applyFinanceCategorization({
   includeCategorized,
+  includeReconciled = false,
   proposals,
 }: {
   includeCategorized: boolean;
+  includeReconciled?: boolean;
   proposals: CategorizationApplyProposal[];
 }) {
   if (
     typeof includeCategorized !== 'boolean' ||
+    typeof includeReconciled !== 'boolean' ||
     !Array.isArray(proposals) ||
     proposals.length > maximumCategorizationCandidates ||
     proposals.some(
@@ -125,6 +128,7 @@ export async function applyFinanceCategorization({
     currentTransactions,
     allowedCategoryIds,
     includeCategorized,
+    includeReconciled,
     receiptEvidenceByTransactionId,
   });
   if (applyPlan.updates.length > 0) {
