@@ -2,7 +2,10 @@
 import { Timestamp } from '@actual-app/crdt';
 
 import * as fs from '#platform/server/fs';
-import { parseFinanceMetadata } from '#shared/finance-metadata';
+import {
+  parseFinanceMetadata,
+  preserveRetiredFinanceMetadata,
+} from '#shared/finance-metadata';
 import type { FinanceMetadata } from '#types/finance';
 import type { MetadataPrefs } from '#types/prefs';
 
@@ -95,7 +98,9 @@ export function getFinanceMetadata(): FinanceMetadata {
 export async function saveFinanceMetadata(
   finance: FinanceMetadata,
 ): Promise<void> {
-  await savePrefs({ finance: parseFinanceMetadata(finance) });
+  await savePrefs({
+    finance: preserveRetiredFinanceMetadata(finance, prefs?.finance),
+  });
 }
 
 export function getDefaultPrefs(id: string, budgetName: string) {

@@ -130,68 +130,6 @@ bill, or financial bill. Approve only after reviewing the evidence; approval
 creates or updates a normal Actual schedule. You can defer, reject, or reopen a
 candidate without changing past transactions.
 
-For an Amazon purchase, open its account and select **Amazon review**. Under
-**Attach email purchase details**, choose or drop multiple downloaded `.eml`
-or Yahoo raw `.txt` emails using **Amazon emails**. Review each preview and
-choose a transaction explicitly. When the amount or currency is unknown, check
-the acknowledgment before selecting **Attach purchase details**. A priced
-email can show possible matches; verify the transaction before attaching.
-Existing personal notes are preserved, and the attached purchase details persist
-in the transaction note. Reimporting the same details does not append another
-copy. The normal Actual **Undo** action reverses an attachment. Files and
-unmatched previews are transient and closing the review discards them; upload
-them again to continue. No mailbox connection or new database is needed.
-
-Unzip your Amazon export locally. Under **Amazon CSV exports**, select
-`Your Amazon Orders/Order History.csv` and
-`Your Returns & Refunds/Refund Details.csv` (whichever you have).
-Leave out digital orders, delivery photos, and other files. Review the product basket, choose
-an existing transaction, acknowledge an unknown amount, and select **Attach
-purchase details**. Retail baskets have unknown amounts: an order total is not
-assumed to be a bank charge. Upload all numbered parts together; a later
-partial import can replace, rather than merge with, the attached basket. Only
-completed refunds produce priced refund previews; their product scope is
-unknown. Cancelled and zero-quantity product rows are skipped. The preview
-shows skipped-row totals separately from warnings and errors.
-
-The tested retail layout requires `Order ID`, `Order Date`, `Currency`, and
-`Product Name`. It supports `Original Quantity` and the older `Quantity` column.
-When neither is present, the importer assumes one per row and warns you.
-`Closed` orders with `Shipped` status (including `Shipped and Shipped`) are
-treated as normal product evidence.
-The tested refund layout requires an order ID, refund completion date, currency,
-refund amount, and status (including the supported compact header aliases).
-Dates accept ISO calendar days or validated ISO timestamps. Header case,
-whitespace, and underscores are normalized. Older supported retail and refund
-layouts still work; unsupported layouts are reported rather than guessed.
-Choose at most 100 files, 10 MiB each and 50 MiB total, with at most 50,000
-data rows. Purchase summaries retain at most 20 product rows and 4,000
-characters, with truncation reported. Address, payment, and tracking fields
-are not included in the purchase summary. As with email, unlinked previews and
-raw files are transient; no ZIP upload or mailbox connection is involved.
-
-Auto-categorize can use recognized purchase descriptions from attached notes
-after you explicitly consent to its disclosure. Unrelated personal notes and
-order identifiers are not sent as purchase evidence. Applying or undoing a
-category does not remove the purchase note.
-
-The **Legacy JSON and structured review** section still accepts one supported
-Amazon JSON export or downloaded order, shipment, or refund `.eml` message
-(10 MB or smaller). It discards the raw upload after parsing and persists
-normalized review metadata so you can reopen the review. It displays possible
-charge matches and item/tax/shipping/refund
-allocations. Set Actual's default currency to match the imported file. For an
-eligible match, optionally choose categories and explicitly apply the review.
-A selected category on a single allocation updates the transaction directly;
-multiple allocations can create balanced native Actual splits. You can also
-choose to append a concise Amazon note without replacing existing notes.
-Actual rechecks the saved Amazon data and the current transaction on the server
-before writing. Ambiguous, stale, reconciled, transfer, off-budget, and
-existing-split transactions never change. The normal Actual **Undo** action
-restores the ledger. Review history remains explicit: use **Reopen review**
-before applying it again. This all happens in the normal Actual account view;
-it does not start or connect to another app.
-
 ### Receipts
 
 Receipts live in this same Actual app. Open **More > Receipts**, or select a

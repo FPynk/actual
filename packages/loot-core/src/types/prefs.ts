@@ -1,6 +1,6 @@
 import type {
   financeCategorizationPreferenceId,
-  FinanceMetadata,
+  StoredFinanceMetadata,
 } from './finance';
 
 export type FeatureFlag =
@@ -73,7 +73,7 @@ export type SyncedPrefs = Partial<
  * core database.
  */
 export type MetadataPrefs = Partial<{
-  finance: FinanceMetadata;
+  finance: StoredFinanceMetadata;
   budgetName: string;
   id: string;
   lastUploaded: string;

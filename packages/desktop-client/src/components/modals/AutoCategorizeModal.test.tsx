@@ -403,7 +403,7 @@ describe('AutoCategorizeModal selected scope', () => {
     );
   });
 
-  it('sends only disclosed receipt and Amazon evidence after acceptance', async () => {
+  it('sends reviewed receipt evidence after consent without sharing transaction notes', async () => {
     const user = userEvent.setup();
     mocks.aqlQuery.mockResolvedValueOnce({
       data: [
@@ -412,7 +412,7 @@ describe('AutoCategorizeModal selected scope', () => {
           amount: -1234,
           date: '2026-08-01',
           id: 'checked-expense',
-          imported_payee: 'Amazon',
+          imported_payee: 'Corner Shop',
           notes:
             'private-note-sentinel\n[amazon-purchase v1 msg:private-source]\nOrder: Unknown\nEvent date: Unknown\nCurrency: Unknown\nAmount: Unknown\nSummary: Hiking boots\n[/amazon-purchase]',
         },
@@ -468,7 +468,9 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(
       screen.getByText(/up to 4,000 characters of the reviewed OCR transcript/),
     ).toBeVisible();
-    expect(screen.getByText(/marked Amazon purchase details/)).toBeVisible();
+    expect(
+      screen.queryByText(/Amazon purchase details/),
+    ).not.toBeInTheDocument();
     await user.click(
       screen.getByRole('checkbox', {
         name: 'I understand and want to generate suggestions for this run',
@@ -485,7 +487,6 @@ describe('AutoCategorizeModal selected scope', () => {
         categories: expect.any(Array),
         candidates: expect.arrayContaining([
           expect.objectContaining({
-            amazon: { purchases: [{ summary: 'Hiking boots' }] },
             receipt: {
               merchant: 'Corner Shop',
               transcript: 'Reviewed apples and milk receipt transcript',
@@ -502,6 +503,7 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(
       'private-source',
     );
+    expect(JSON.stringify(mocks.send.mock.calls)).not.toContain('Hiking boots');
   });
 
   it('explains zero-value rows that are skipped from a mixed selected scope', async () => {

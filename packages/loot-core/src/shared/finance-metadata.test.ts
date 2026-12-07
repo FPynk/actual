@@ -36,7 +36,6 @@ describe('native finance metadata', () => {
         'recurring:streaming:monthly',
       ),
     ).toMatchObject({ decision: 'applied' });
-    expect(applied.amazonOrders).toEqual([]);
   });
 
   test('reopens only the requested feature and candidate', () => {
@@ -46,55 +45,51 @@ describe('native finance metadata', () => {
       feature: 'recurring',
       updatedAt: '2026-08-01T12:00:00.000Z',
     });
-    const withAmazon = withFinanceReviewDecision(recurring, {
+    const withReconciliation = withFinanceReviewDecision(recurring, {
       candidateKey: 'shared-key',
       decision: 'rejected',
-      feature: 'amazon',
+      feature: 'reconciliation',
       updatedAt: '2026-08-01T12:00:00.000Z',
     });
 
     expect(
-      withoutFinanceReviewDecision(withAmazon, 'recurring', 'shared-key')
-        .reviewDecisions,
+      withoutFinanceReviewDecision(
+        withReconciliation,
+        'recurring',
+        'shared-key',
+      ).reviewDecisions,
     ).toEqual([
       {
         candidateKey: 'shared-key',
         decision: 'rejected',
-        feature: 'amazon',
+        feature: 'reconciliation',
         updatedAt: '2026-08-01T12:00:00.000Z',
       },
     ]);
   });
 
-  test('normalizes persisted decisions and drops unknown fields', () => {
+  test('ignores retired data and normalizes active decisions', () => {
     expect(
       parseFinanceMetadata({
+        amazonOrders: [{ legacy: 'opaque import data' }],
         reviewDecisions: [
           {
             candidateKey: 'amazon:order-2',
-            decision: 'deferred',
             feature: 'amazon',
-            rawEmail: 'must not survive',
             updatedAt: '2026-08-01T12:00:00.000Z',
           },
           {
             candidateKey: 'reconciliation:pair-1',
             decision: 'keep-both',
             feature: 'reconciliation',
+            ignoredField: 'must not be exposed',
             updatedAt: '2026-08-01T12:00:00.000Z',
           },
         ],
         version: 1,
       }),
     ).toEqual({
-      amazonOrders: [],
       reviewDecisions: [
-        {
-          candidateKey: 'amazon:order-2',
-          decision: 'deferred',
-          feature: 'amazon',
-          updatedAt: '2026-08-01T12:00:00.000Z',
-        },
         {
           candidateKey: 'reconciliation:pair-1',
           decision: 'keep-both',
@@ -106,66 +101,10 @@ describe('native finance metadata', () => {
     });
   });
 
-  test('keeps only bounded normalized Amazon review data', () => {
-    const metadata = parseFinanceMetadata({
-      amazonOrders: [
-        {
-          currency: 'USD',
-          date: '2026-08-01',
-          discountTotal: 0,
-          giftCardTotal: 0,
-          itemSubtotal: 1299,
-          items: [
-            {
-              discountAmount: 0,
-              id: 'item-1',
-              quantity: 1,
-              refundAmount: 0,
-              shipmentId: null,
-              shippingAmount: 0,
-              taxAmount: 0,
-              title: 'Synthetic item',
-              unitAmount: 1299,
-              uploadedEmailBody: 'must not survive',
-            },
-          ],
-          marketplace: 'amazon.com',
-          orderId: '111-2222222-3333333',
-          orderTotal: 1299,
-          rawUploadedBytes: 'must not survive',
-          refundTotal: 0,
-          refunds: [],
-          shipments: [],
-          shippingTotal: 0,
-          taxTotal: 0,
-        },
-      ],
-      reviewDecisions: [],
-      version: 1,
-    });
-
-    expect(metadata.amazonOrders).toEqual([
-      expect.objectContaining({
-        orderId: '111-2222222-3333333',
-        items: [
-          expect.not.objectContaining({ uploadedEmailBody: expect.anything() }),
-        ],
-      }),
-    ]);
-    expect(JSON.stringify(metadata).includes('must not survive')).toBe(false);
-  });
-
   test('rejects malformed metadata instead of silently changing a decision', () => {
     expect(() =>
       parseFinanceMetadata({ reviewDecisions: [], version: 2 }),
     ).toThrow('unsupported version');
-    expect(() =>
-      parseFinanceMetadata({
-        amazonOrders: null,
-        reviewDecisions: [],
-        version: 1,
-      }),
-    ).toThrow('review orders are invalid');
     expect(() =>
       parseFinanceMetadata({
         reviewDecisions: [

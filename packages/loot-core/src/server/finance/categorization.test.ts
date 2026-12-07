@@ -4,7 +4,6 @@ import {
   categorizationFingerprint,
   createCategorizationReceiptEvidence,
 } from '#shared/finance-categorization';
-import { createAmazonPurchaseNote } from '#shared/finance/amazon-purchase-notes';
 
 import { applyFinanceCategorization } from './categorization';
 
@@ -266,23 +265,16 @@ describe('applyFinanceCategorization', () => {
   });
 
   it.each(['updated', 'removed', 'unchanged'] as const)(
-    'revalidates an Amazon note that was %s after preview',
+    'revalidates a transaction note that was %s after preview',
     async status => {
-      const note = createAmazonPurchaseNote({
-        sourceKey: 'msg:amazon',
-        orderId: null,
-        date: null,
-        currency: null,
-        amount: null,
-        summary: 'Boots',
-      });
+      const note = 'Personal note: Boots';
       const transaction = {
-        id: 'amazon-transaction',
+        id: 'noted-transaction',
         account: 'checking',
         amount: -1_000,
         category: null,
         date: '2026-08-01',
-        imported_payee: 'AMAZON',
+        imported_payee: 'MARKET',
         payee: 'market',
         is_child: false,
         is_parent: false,

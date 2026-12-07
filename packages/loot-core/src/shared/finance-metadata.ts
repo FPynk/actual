@@ -1,4 +1,3 @@
-import { normalizeAmazonReviewOrders } from '#shared/finance/amazon';
 import {
   financeMetadataVersion,
   financeReviewDecisions,
@@ -7,13 +6,14 @@ import {
 import type {
   FinanceMetadata,
   FinanceReviewDecisionRecord,
+  RetiredFinanceReviewDecision,
+  StoredFinanceMetadata,
 } from '#types/finance';
 
 const maximumFinanceReviewCandidateKeyLength = 256;
 
 export function createFinanceMetadata(): FinanceMetadata {
   return {
-    amazonOrders: [],
     reviewDecisions: [],
     version: financeMetadataVersion,
   };
@@ -30,20 +30,32 @@ export function parseFinanceMetadata(value: unknown): FinanceMetadata {
     throw new Error('Native finance metadata review decisions are invalid.');
   }
 
-  const amazonOrders = normalizeAmazonReviewOrders(
-    value.amazonOrders === undefined ? [] : value.amazonOrders,
-  );
   return {
-    amazonOrders: amazonOrders.map(order => ({
-      ...order,
-      items: order.items.map(item => ({ ...item })),
-      refunds: order.refunds.map(refund => ({ ...refund })),
-      shipments: order.shipments.map(shipment => ({ ...shipment })),
-    })),
     reviewDecisions: value.reviewDecisions
+      .filter(decision => !isRetiredFinanceReviewDecision(decision))
       .map(parseFinanceReviewDecisionRecord)
       .sort(compareFinanceReviewDecisionRecords),
     version: financeMetadataVersion,
+  };
+}
+
+export function preserveRetiredFinanceMetadata(
+  finance: FinanceMetadata,
+  previous: StoredFinanceMetadata | undefined,
+): StoredFinanceMetadata {
+  const active = parseFinanceMetadata(finance);
+  // Keep retired review data opaque so saving a new decision never erases it.
+  return {
+    ...active,
+    ...(isRecord(previous) && 'amazonOrders' in previous
+      ? { amazonOrders: previous.amazonOrders }
+      : {}),
+    reviewDecisions: [
+      ...(Array.isArray(previous?.reviewDecisions)
+        ? previous.reviewDecisions.filter(isRetiredFinanceReviewDecision)
+        : []),
+      ...active.reviewDecisions,
+    ],
   };
 }
 
@@ -55,7 +67,6 @@ export function withFinanceReviewDecision(
   const normalizedDecision = parseFinanceReviewDecisionRecord(decision);
 
   return {
-    amazonOrders: currentMetadata.amazonOrders,
     reviewDecisions: [
       ...currentMetadata.reviewDecisions.filter(
         currentDecision =>
@@ -87,7 +98,6 @@ export function withoutFinanceReviewDecision(
   const currentMetadata = parseFinanceMetadata(metadata);
 
   return {
-    amazonOrders: currentMetadata.amazonOrders,
     reviewDecisions: currentMetadata.reviewDecisions.filter(
       decision =>
         decision.feature !== feature || decision.candidateKey !== candidateKey,
@@ -119,6 +129,12 @@ function parseFinanceReviewDecisionRecord(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function isRetiredFinanceReviewDecision(
+  value: unknown,
+): value is RetiredFinanceReviewDecision {
+  return isRecord(value) && value.feature === 'amazon';
 }
 
 function isFinanceReviewFeature(
