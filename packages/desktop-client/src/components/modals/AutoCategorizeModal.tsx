@@ -475,6 +475,9 @@ export function AutoCategorizeModal({
   };
 
   const selectedProposalCount = selectedCandidateIds.size;
+  const selectableCandidateIds = reviewRows.flatMap(row =>
+    row.proposal.categoryId ? [row.candidate.candidateId] : [],
+  );
   const skippedTransactionCount = skippedCounts
     ? countSkippedTransactions(skippedCounts)
     : 0;
@@ -751,12 +754,32 @@ export function AutoCategorizeModal({
 
             {stage === 'review' && (
               <>
-                <Text>
-                  <Trans count={selectedProposalCount}>
-                    {{ count: selectedProposalCount }} suggestions selected.
-                    Only high-confidence suggestions are selected by default.
-                  </Trans>
-                </Text>
+                <View
+                  style={{
+                    alignItems: 'center',
+                    flexDirection: 'row',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <Text aria-live="polite">
+                    <Trans count={selectedProposalCount}>
+                      {{ count: selectedProposalCount }} suggestions selected.
+                      Only high-confidence suggestions are selected by default.
+                    </Trans>
+                  </Text>
+                  <Button
+                    isDisabled={selectableCandidateIds.every(id =>
+                      selectedCandidateIds.has(id),
+                    )}
+                    onPress={() =>
+                      setSelectedCandidateIds(new Set(selectableCandidateIds))
+                    }
+                  >
+                    <Trans>Select all</Trans>
+                  </Button>
+                </View>
                 <View
                   data-testid="categorization-review-list"
                   style={{
