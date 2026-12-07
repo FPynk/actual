@@ -357,7 +357,13 @@ function boxesDoNotOverlap(
 
 async function configureCategorizationReviewFixture(
   page: Page,
-  inspectRequest?: (request: unknown) => void,
+  {
+    inspectRequest,
+    categoryName,
+  }: {
+    inspectRequest?: (request: unknown) => void;
+    categoryName?: string;
+  } = {},
 ) {
   await page.route('**/finance/categorize', async route => {
     const request = route.request().postDataJSON() as {
@@ -383,28 +389,33 @@ async function configureCategorizationReviewFixture(
     });
   });
 
-  await page.evaluate(async serverUrl => {
-    const categories = await window.$send('get-categories');
-    const categoryId = categories.list[0]?.id;
-    if (!categoryId) throw new Error('expected a demo category');
+  await page.evaluate(
+    async ({ serverUrl, categoryName }) => {
+      const categories = await window.$send('get-categories');
+      const category = categoryName
+        ? categories.list.find(category => category.name === categoryName)
+        : categories.list[0];
+      if (!category) throw new Error('expected a demo category');
 
-    const settings = JSON.stringify({
-      categoryGuidance: {},
-      categoryIds: [categoryId],
-      masterPrompt: 'Choose the most suitable category.',
-      model: 'gpt-4.1-mini',
-    });
-    await window.$send('set-server-url', { url: serverUrl, validate: false });
-    await window.$send('subscribe-set-token', { token: 'e2e-token' });
-    await window.$send('save-prefs', { cloudFileId: 'e2e-file-id' });
-    await window.$send('preferences/save', {
-      id: 'finance.openai-categorization',
-      value: settings,
-    });
-    window.__actionsForMenu.mergeSyncedPrefs({
-      'finance.openai-categorization': settings,
-    });
-  }, new URL('/', page.url()).origin);
+      const settings = JSON.stringify({
+        categoryGuidance: {},
+        categoryIds: [category.id],
+        masterPrompt: 'Choose the most suitable category.',
+        model: 'gpt-4.1-mini',
+      });
+      await window.$send('set-server-url', { url: serverUrl, validate: false });
+      await window.$send('subscribe-set-token', { token: 'e2e-token' });
+      await window.$send('save-prefs', { cloudFileId: 'e2e-file-id' });
+      await window.$send('preferences/save', {
+        id: 'finance.openai-categorization',
+        value: settings,
+      });
+      window.__actionsForMenu.mergeSyncedPrefs({
+        'finance.openai-categorization': settings,
+      });
+    },
+    { serverUrl: new URL('/', page.url()).origin, categoryName },
+  );
 }
 
 function categorizationPayee(index: number) {
@@ -1132,8 +1143,10 @@ test.describe('Native finance workflows', () => {
     await expect(transaction.notes).toHaveText(privateNote);
 
     let providerRequest: unknown;
-    await configureCategorizationReviewFixture(page, request => {
-      providerRequest = request;
+    await configureCategorizationReviewFixture(page, {
+      inspectRequest: request => {
+        providerRequest = request;
+      },
     });
 
     await page.getByRole('button', { name: 'Auto-categorize' }).click();
@@ -1194,5 +1207,172 @@ test.describe('Native finance workflows', () => {
     await expect(transaction.notes).toHaveText(
       privateNote + ' edited after preview',
     );
+  });
+
+  test('categorizes reconciled transactions only with opt-in', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const lockedUncategorized = 'Hardware purchase';
+    const lockedCategorized = 'Bakery purchase';
+    const unlocked = 'Unreconciled payment';
+    const existingCategory = 'Food';
+    const suggestedCategory = 'General';
+    const lockedTransactionNotes = [
+      'Private reconciliation note',
+      'Receipt filed',
+    ];
+    await accountPage.createSingleTransaction({
+      date: '01/01/2017',
+      payee: lockedUncategorized,
+      debit: '12.34',
+      notes: lockedTransactionNotes[0],
+    });
+    await accountPage.createSingleTransaction({
+      date: '01/02/2017',
+      payee: lockedCategorized,
+      debit: '25.00',
+      category: existingCategory,
+      notes: lockedTransactionNotes[1],
+    });
+    await accountPage.createSingleTransaction({
+      date: '01/03/2017',
+      payee: unlocked,
+      debit: '3.00',
+    });
+
+    const rowForPayee = (payee: string) =>
+      accountPage.transactionTableRow.filter({
+        has: page.getByTestId('payee').getByText(payee, { exact: true }),
+      });
+    const lockedUncategorizedRow = rowForPayee(lockedUncategorized);
+    const lockedCategorizedRow = rowForPayee(lockedCategorized);
+    const unlockedRow = rowForPayee(unlocked);
+    await lockedUncategorizedRow.getByTestId('cleared').click();
+    await lockedCategorizedRow.getByTestId('cleared').click();
+    await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
+    await page
+      .locator('[data-popover]')
+      .getByRole('button', { name: 'Reconcile', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'Lock transactions' }).click();
+
+    const readLockedTransactionFields = () =>
+      page.evaluate(async notes => {
+        const { data } = await window.$query(
+          window
+            .$q('transactions')
+            .filter({ notes: { $oneof: notes } })
+            .orderBy({ date: 'asc' })
+            .select([
+              'id',
+              'account',
+              'amount',
+              'date',
+              'payee',
+              'notes',
+              'cleared',
+              'reconciled',
+            ]),
+        );
+        return data;
+      }, lockedTransactionNotes);
+    await expect.poll(readLockedTransactionFields).toMatchObject([
+      { amount: -1234, cleared: true, reconciled: true },
+      { amount: -2500, cleared: true, reconciled: true },
+    ]);
+    const lockedTransactionsBefore = await readLockedTransactionFields();
+    await expect(accountPage.accountBalance).toHaveText('-40.34');
+    await expect(lockedCategorizedRow.getByTestId('category')).toHaveText(
+      existingCategory,
+    );
+
+    await configureCategorizationReviewFixture(page, {
+      categoryName: suggestedCategory,
+    });
+    await page.getByRole('button', { name: 'Auto-categorize' }).click();
+    const dialog = page.getByRole('dialog');
+    const includeReconciled = dialog.getByRole('checkbox', {
+      name: 'Include reconciled transactions',
+    });
+    const includeCategorized = dialog.getByRole('checkbox', {
+      name: /Include already categorized transactions/,
+    });
+    const reviewEligible = dialog.getByRole('button', {
+      name: 'Review eligible transactions',
+    });
+    const back = dialog.getByRole('button', { name: 'Back' });
+    await reviewEligible.click();
+    await expect(dialog.getByText(/Eligible transactions: 1\./)).toBeVisible();
+    await expect(dialog.getByText(/reconciled: 2/)).toBeVisible();
+    await back.click();
+
+    await includeCategorized.check();
+    await reviewEligible.click();
+    await expect(dialog.getByText(/Eligible transactions: 1\./)).toBeVisible();
+    await back.click();
+
+    await includeCategorized.uncheck();
+    await expect(includeReconciled).toBeVisible();
+    await expect(includeReconciled).not.toBeChecked();
+    await page.screenshot({
+      path: test.info().outputPath('fin-117-opt-in-checkbox.png'),
+    });
+    await includeReconciled.check();
+    await reviewEligible.click();
+    await expect(dialog.getByText(/Eligible transactions: 2\./)).toBeVisible();
+    await expect(dialog.getByText(/already categorized: 1/)).toBeVisible();
+    await back.click();
+
+    await includeCategorized.check();
+    await reviewEligible.click();
+    await expect(dialog.getByText(/Eligible transactions: 3\./)).toBeVisible();
+    await dialog
+      .getByRole('checkbox', {
+        name: 'I understand and want to generate suggestions for this run',
+      })
+      .check();
+    await dialog.getByRole('button', { name: 'Generate suggestions' }).click();
+    const suggestions = dialog.getByTestId('categorization-review-row');
+    await expect(suggestions).toHaveCount(3);
+    await expect(
+      dialog.getByRole('checkbox', { name: lockedUncategorized }),
+    ).toBeChecked();
+    await expect(
+      dialog.getByRole('checkbox', { name: lockedCategorized }),
+    ).toBeChecked();
+    await dialog.getByRole('checkbox', { name: unlocked }).uncheck();
+    await page.screenshot({
+      path: test.info().outputPath('fin-117-opt-in-review.png'),
+    });
+    await dialog.getByRole('button', { name: 'Apply 2 categories' }).click();
+    await expect(
+      dialog.getByText(/2 transactions were categorized/),
+    ).toBeVisible();
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(dialog).not.toBeVisible();
+
+    await expect(lockedUncategorizedRow.getByTestId('category')).toHaveText(
+      suggestedCategory,
+    );
+    await expect(lockedCategorizedRow.getByTestId('category')).toHaveText(
+      suggestedCategory,
+    );
+    await expect(unlockedRow.getByTestId('category')).toHaveText('Categorize');
+    await expect
+      .poll(readLockedTransactionFields)
+      .toEqual(lockedTransactionsBefore);
+    await expect(accountPage.accountBalance).toHaveText('-40.34');
+
+    await accountPage.transactionTable.click();
+    await page.keyboard.press('Control+z');
+    await expect(lockedUncategorizedRow.getByTestId('category')).toHaveText(
+      'Categorize',
+    );
+    await expect(lockedCategorizedRow.getByTestId('category')).toHaveText(
+      existingCategory,
+    );
+    await expect
+      .poll(readLockedTransactionFields)
+      .toEqual(lockedTransactionsBefore);
+    await expect(accountPage.accountBalance).toHaveText('-40.34');
   });
 });

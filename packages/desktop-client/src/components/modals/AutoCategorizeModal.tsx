@@ -59,6 +59,7 @@ type ModalStage =
   | 'applied'
   | 'applying'
   | 'consent'
+  | 'preparing'
   | 'requesting'
   | 'review'
   | 'setup';
@@ -176,6 +177,11 @@ export function AutoCategorizeModal({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [includeCategorized, setIncludeCategorized] = useState(false);
+  const [includeReconciled, setIncludeReconciled] = useState(false);
+  const [preparedEligibility, setPreparedEligibility] = useState({
+    includeCategorized: false,
+    includeReconciled: false,
+  });
   const [acceptedDisclosure, setAcceptedDisclosure] = useState(false);
   const [preparedCandidates, setPreparedCandidates] = useState<
     PreparedCategorizationCandidate[]
@@ -195,6 +201,7 @@ export function AutoCategorizeModal({
   const [applySkippedCount, setApplySkippedCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const isMountedRef = useRef(true);
+  const isPreparingScope = useRef(false);
   const requestAbortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -233,6 +240,7 @@ export function AutoCategorizeModal({
   };
 
   const prepareScope = async () => {
+    if (isPreparingScope.current) return;
     setError(null);
     if (allowedCategories.length === 0) {
       setError(
@@ -248,18 +256,23 @@ export function AutoCategorizeModal({
       return;
     }
 
+    const eligibility = { includeCategorized, includeReconciled };
+    isPreparingScope.current = true;
+    setStage('preparing');
     try {
       const resolved = await prepareCategorizationScopeCandidates({
         scope: buildScope(),
-        includeCategorized,
+        ...eligibility,
         currency: normalizeCategorizationCurrencyCode(format.currency.code),
         decimalPlaces: format.currency.decimalPlaces,
         createCandidateId: uuidv4,
         readPage: async query => {
+          if (!isMountedRef.current) return [];
           const { data } = await aqlQuery(query);
           return data as CategorizationQueryRow[];
         },
       });
+      if (!isMountedRef.current) return;
       if (resolved.exceededMaximum) {
         setError(
           t(
@@ -274,11 +287,19 @@ export function AutoCategorizeModal({
         return;
       }
       setPreparedCandidates(resolved.candidates);
+      setPreparedEligibility(eligibility);
       setSkippedCounts(resolved.skipped);
       setAcceptedDisclosure(false);
       setStage('consent');
     } catch {
-      setError(t('Actual could not read the transactions in this scope.'));
+      if (isMountedRef.current) {
+        setError(t('Actual could not read the transactions in this scope.'));
+      }
+    } finally {
+      isPreparingScope.current = false;
+      if (isMountedRef.current) {
+        setStage(current => (current === 'preparing' ? 'setup' : current));
+      }
     }
   };
 
@@ -427,7 +448,7 @@ export function AutoCategorizeModal({
     setStage('applying');
     try {
       const result = await send('finance-categorization-apply', {
-        includeCategorized,
+        ...preparedEligibility,
         proposals: selectedRows.map(row => ({
           categoryId: row.proposal.categoryId!,
           fingerprint: row.candidate.fingerprint,
@@ -555,6 +576,15 @@ export function AutoCategorizeModal({
                   </View>
                 )}
                 <LabeledCheckbox
+                  id="categorization-include-reconciled"
+                  checked={includeReconciled}
+                  onChange={event =>
+                    setIncludeReconciled(event.currentTarget.checked)
+                  }
+                >
+                  <Trans>Include reconciled transactions</Trans>
+                </LabeledCheckbox>
+                <LabeledCheckbox
                   id="categorization-include-categorized"
                   checked={includeCategorized}
                   onChange={event =>
@@ -581,6 +611,21 @@ export function AutoCategorizeModal({
                   </Button>
                   <Button variant="primary" onPress={() => void prepareScope()}>
                     <Trans>Review eligible transactions</Trans>
+                  </Button>
+                </ModalButtons>
+              </>
+            )}
+
+            {stage === 'preparing' && (
+              <>
+                <View role="status">
+                  <Information>
+                    <Trans>Finding eligible transactions…</Trans>
+                  </Information>
+                </View>
+                <ModalButtons>
+                  <Button onPress={() => state.close()}>
+                    <Trans>Cancel</Trans>
                   </Button>
                 </ModalButtons>
               </>

@@ -134,6 +134,7 @@ export function toCategorizationTransactionSnapshot(
 export async function prepareCategorizationScopeCandidates({
   scope,
   includeCategorized,
+  includeReconciled = false,
   currency,
   decimalPlaces,
   createCandidateId,
@@ -143,6 +144,7 @@ export async function prepareCategorizationScopeCandidates({
 }: {
   scope: CategorizationScope;
   includeCategorized: boolean;
+  includeReconciled?: boolean;
   currency: string;
   decimalPlaces: number;
   createCandidateId: () => string;
@@ -171,6 +173,7 @@ export async function prepareCategorizationScopeCandidates({
     const page = prepareCategorizationCandidates({
       transactions: rows.map(toCategorizationTransactionSnapshot),
       includeCategorized,
+      includeReconciled,
       currency,
       decimalPlaces,
       createCandidateId,

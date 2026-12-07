@@ -260,10 +260,7 @@ describe('AutoCategorizeModal selected scope', () => {
 
     mocks.aqlQuery.mockReset();
     mocks.send.mockReset();
-    mocks.aqlQuery.mockImplementation(async query => {
-      expect(query.serialize().filterExpressions).toEqual([
-        { id: { $oneof: ['checked-expense', 'checked-income'] } },
-      ]);
+    mocks.aqlQuery.mockImplementation(async () => {
       return {
         data: [
           {
@@ -344,6 +341,9 @@ describe('AutoCategorizeModal selected scope', () => {
       screen.getByText(/Skipped ineligible selected rows: 0\./),
     ).toBeVisible();
     expect(screen.getByText(/unchecked transactions are sent/)).toBeVisible();
+    expect(
+      mocks.aqlQuery.mock.calls[0][0].serialize().filterExpressions,
+    ).toEqual([{ id: { $oneof: ['checked-expense', 'checked-income'] } }]);
 
     await user.click(
       screen.getByRole('checkbox', {
@@ -401,6 +401,64 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(
       'Unchecked merchant',
     );
+  });
+
+  it('does not accept another scope or change either opt-in while eligibility is loading', async () => {
+    const user = userEvent.setup();
+    let finishLookup: () => void = () => {
+      throw new Error('Lookup has not started');
+    };
+    const pending = new Promise<void>(resolve => {
+      finishLookup = resolve;
+    });
+    mocks.aqlQuery.mockImplementationOnce(async () => {
+      await pending;
+      return {
+        data: [
+          {
+            account: 'account-1',
+            amount: -1234,
+            date: '2026-08-01',
+            id: 'checked-expense',
+            imported_payee: 'Reconciled test purchase',
+            reconciled: true,
+          },
+        ],
+      };
+    });
+    render(
+      <AutoCategorizeModal
+        currentQuery="{}"
+        initialScope="selected"
+        onApplied={vi.fn()}
+        onCreateRule={vi.fn()}
+        selectedTransactionIds={['checked-expense']}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Include reconciled transactions' }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Review eligible transactions' }),
+    );
+    expect(
+      screen.queryByRole('checkbox', {
+        name: 'Include reconciled transactions',
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('checkbox', {
+        name: /Include already categorized transactions/,
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Review eligible transactions' }),
+    ).not.toBeInTheDocument();
+
+    finishLookup();
+    expect(await screen.findByText(/Eligible transactions: 1\./)).toBeVisible();
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it('sends reviewed receipt evidence after consent without sharing transaction notes', async () => {

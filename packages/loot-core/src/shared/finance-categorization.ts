@@ -137,6 +137,7 @@ export function categorizationTransactionFingerprint(
     transaction.importedPayee ?? null,
     transaction.categoryId ?? null,
     transaction.notes ?? null,
+    transaction.reconciled === true,
   ]);
 }
 
@@ -224,12 +225,13 @@ export function withCategorizationReceiptEvidence(
 export function getCategorizationIneligibilityReason(
   transaction: CategorizationTransactionSnapshot,
   includeCategorized: boolean,
+  includeReconciled: boolean,
 ): CategorizationIneligibilityReason | null {
   if (transaction.deleted) return 'deleted';
   if (transaction.isParent || transaction.isChild || transaction.parentId) {
     return 'split';
   }
-  if (transaction.reconciled) return 'reconciled';
+  if (transaction.reconciled && !includeReconciled) return 'reconciled';
   if (transaction.startingBalance) return 'starting-balance';
   if (transaction.transferId || transaction.payeeIsTransfer) {
     return 'transfer';
@@ -249,12 +251,14 @@ export function getCategorizationIneligibilityReason(
 export function prepareCategorizationCandidates({
   transactions,
   includeCategorized,
+  includeReconciled = false,
   currency,
   decimalPlaces,
   createCandidateId,
 }: {
   transactions: CategorizationTransactionSnapshot[];
   includeCategorized: boolean;
+  includeReconciled?: boolean;
   currency: string;
   decimalPlaces: number;
   createCandidateId: () => string;
@@ -279,6 +283,7 @@ export function prepareCategorizationCandidates({
     const ineligibilityReason = getCategorizationIneligibilityReason(
       transaction,
       includeCategorized,
+      includeReconciled,
     );
     if (ineligibilityReason) {
       skipped[ineligibilityReason]++;
@@ -442,12 +447,14 @@ export function planCategorizationApply({
   currentTransactions,
   allowedCategoryIds,
   includeCategorized,
+  includeReconciled = false,
   receiptEvidenceByTransactionId,
 }: {
   proposals: CategorizationApplyProposal[];
   currentTransactions: CategorizationTransactionSnapshot[];
   allowedCategoryIds: ReadonlySet<string>;
   includeCategorized: boolean;
+  includeReconciled?: boolean;
   receiptEvidenceByTransactionId?: ReadonlyMap<
     string,
     CategorizationReceiptEvidence
@@ -507,6 +514,7 @@ export function planCategorizationApply({
     const ineligibilityReason = getCategorizationIneligibilityReason(
       transaction,
       includeCategorized,
+      includeReconciled,
     );
     if (ineligibilityReason) {
       skipped.push({
