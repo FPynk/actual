@@ -377,6 +377,72 @@ describe('OpenAI finance categorization', () => {
     },
   );
 
+  it.each([
+    {
+      failure: 'aborted body read',
+      makeResponse: () =>
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.error(new DOMException('private-abort', 'AbortError'));
+            },
+          }),
+        ),
+      reason: 'provider-timeout',
+      statusCode: 504,
+      attempt: 3,
+    },
+    {
+      failure: 'malformed JSON body',
+      makeResponse: () => new Response('private-invalid-json'),
+      reason: 'invalid-provider-response',
+      statusCode: 502,
+      attempt: 1,
+    },
+    {
+      failure: 'malformed output shape',
+      makeResponse: () =>
+        Response.json({
+          status: 'completed',
+          output: { text: 'private-output' },
+        }),
+      reason: 'invalid-provider-response',
+      statusCode: 502,
+      attempt: 1,
+    },
+  ])(
+    'classifies a terminal $failure without exposing provider details',
+    async ({ makeResponse, reason, statusCode, attempt }) => {
+      const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+      secretsService.set(SecretName.openai_apiKey, 'test-key', 'test-file-id');
+      const providerFetch = vi.fn(async () => makeResponse());
+      vi.stubGlobal('fetch', providerFetch);
+
+      const response = await supertest(handlers)
+        .post('/categorize')
+        .set('X-Actual-File-Id', 'test-file-id')
+        .set('x-actual-token', 'valid-token')
+        .send(request);
+
+      expect(response.statusCode).toBe(statusCode);
+      expect(response.body).toEqual({ status: 'error', reason });
+      expect(providerFetch).toHaveBeenCalledTimes(attempt);
+      expect(warn.mock.calls).toEqual([
+        [
+          'Finance categorization failed',
+          {
+            timestamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+            reason,
+            statusCode,
+            batchSize: 1,
+            upstreamStatus: 200,
+            attempt,
+          },
+        ],
+      ]);
+    },
+  );
+
   it('maps provider model-list HTTP and parsing failures clearly', async () => {
     await expect(
       requestOpenAiCategorizationModels('not-a-real-key', {

@@ -412,12 +412,26 @@ function extractResponseOutput(response) {
     return { error: 'invalid-provider-response' };
   }
 
+  const output = response.output ?? [];
+  if (!Array.isArray(output)) {
+    return { error: 'invalid-provider-response' };
+  }
   const outputTexts = [];
-  for (const item of response.output || []) {
+  for (const item of output) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { error: 'invalid-provider-response' };
+    }
     if (item.status === 'incomplete') {
       return { error: 'provider-incomplete' };
     }
-    for (const content of item.content || []) {
+    const contents = item.content ?? [];
+    if (!Array.isArray(contents)) {
+      return { error: 'invalid-provider-response' };
+    }
+    for (const content of contents) {
+      if (!content || typeof content !== 'object' || Array.isArray(content)) {
+        return { error: 'invalid-provider-response' };
+      }
       if (content.type === 'refusal') {
         return { error: 'provider-refused' };
       }
@@ -610,7 +624,10 @@ export async function requestOpenAiCategorization(
       let responseBody;
       try {
         responseBody = await response.json();
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          throw error;
+        }
         return failure('invalid-provider-response');
       }
       const parsedResponse = parseProposals(
