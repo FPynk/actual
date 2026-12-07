@@ -1,5 +1,8 @@
 # Native Finance integration for Actual
 
+> Historical integration design. The Amazon workflow described here has been
+> removed from Actual. Its prior design is not a current feature or requirement.
+
 ## Decision
 
 Replace the user-facing Finance Companion with native Actual features. The

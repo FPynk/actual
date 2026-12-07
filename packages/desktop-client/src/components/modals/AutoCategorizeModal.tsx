@@ -628,13 +628,11 @@ export function AutoCategorizeModal({
                       custom instruction will be sent to OpenAI to generate
                       suggestions. For linked reviewed receipts, the merchant
                       and up to 4,000 characters of the reviewed OCR transcript
-                      may also be sent. Bounded marked Amazon purchase details,
-                      including product descriptions and known amounts and
-                      currencies, may be sent. These details and receipt
-                      evidence total at most 8 KiB per transaction. No receipt
-                      image, payment detail, order ID, other personal notes,
-                      OpenAI API key, Actual transaction IDs, attachments,
-                      balances, budget name, or unchecked transactions are sent.
+                      may also be sent, up to 8 KiB of receipt evidence per
+                      transaction. No receipt image, payment detail, order ID,
+                      personal notes, OpenAI API key, Actual transaction IDs,
+                      attachments, balances, budget name, or unchecked
+                      transactions are sent.
                     </Trans>
                   ) : (
                     <Trans>
@@ -643,14 +641,11 @@ export function AutoCategorizeModal({
                       custom instruction will be sent to OpenAI to generate
                       suggestions. For linked reviewed receipts, the merchant
                       and up to 4,000 characters of the reviewed OCR transcript
-                      may also be sent. Bounded marked Amazon purchase details,
-                      including product descriptions and known amounts and
-                      currencies, may be sent. These details and receipt
-                      evidence total at most 8 KiB per transaction. No receipt
-                      image, payment detail, order ID, other personal notes,
-                      OpenAI API key, Actual transaction IDs, attachments,
-                      balances, budget name, or transactions outside this chosen
-                      scope are sent.
+                      may also be sent, up to 8 KiB of receipt evidence per
+                      transaction. No receipt image, payment detail, order ID,
+                      personal notes, OpenAI API key, Actual transaction IDs,
+                      attachments, balances, budget name, or transactions
+                      outside this chosen scope are sent.
                     </Trans>
                   )}
                 </Information>

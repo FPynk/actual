@@ -16,7 +16,6 @@ import { View } from '@actual-app/components/view';
 import { listen, send } from '@actual-app/core/platform/client/connection';
 import * as undo from '@actual-app/core/platform/client/undo';
 import type { UndoState } from '@actual-app/core/server/undo';
-import type { AmazonTransaction } from '@actual-app/core/shared/finance/amazon';
 import { q } from '@actual-app/core/shared/query';
 import type { Query } from '@actual-app/core/shared/query';
 import {
@@ -645,74 +644,6 @@ class AccountInternal extends PureComponent<
           );
         }
       }
-    }
-  };
-
-  onAmazonImport = async () => {
-    try {
-      const { data } = await aqlQuery(
-        this.makeRootTransactionsQuery().select('*'),
-      );
-      const payeeNames = new Map(
-        this.props.payees.map(payee => [payee.id, payee.name]),
-      );
-      const transactions: AmazonTransaction[] = ungroupTransactions([
-        ...data,
-      ]).map(transaction => ({
-        id: transaction.id,
-        account: transaction.account,
-        amount: transaction.amount,
-        category: transaction.category ?? null,
-        cleared: transaction.cleared,
-        date: transaction.date,
-        notes: transaction.notes ?? null,
-        payee: transaction.payee ?? null,
-        payee_name:
-          transaction.payee == null
-            ? null
-            : (payeeNames.get(transaction.payee) ?? null),
-        imported_payee: transaction.imported_payee ?? null,
-        imported_id: transaction.imported_id ?? null,
-        sort_order: transaction.sort_order ?? null,
-        schedule: transaction.schedule ?? null,
-        is_parent: transaction.is_parent,
-        is_child: transaction.is_child,
-        parent_id: transaction.parent_id ?? null,
-        starting_balance_flag: transaction.starting_balance_flag,
-        reconciled: transaction.reconciled,
-        tombstone: transaction.tombstone,
-        _deleted: transaction._deleted,
-        transfer_id: transaction.transfer_id ?? null,
-      }));
-      this.props.dispatch(
-        pushModal({
-          modal: {
-            name: 'amazon-import-review',
-            options: {
-              transactions,
-              accountId: this.props.accounts.find(
-                account => account.id === this.props.accountId,
-              )?.id,
-              eligibleAccountIds: this.props.accounts
-                .filter(
-                  account =>
-                    !account.offbudget && !account.closed && !account.tombstone,
-                )
-                .map(account => account.id),
-              onApplied: this.refetchTransactions,
-            },
-          },
-        }),
-      );
-    } catch {
-      this.props.dispatch(
-        addNotification({
-          notification: {
-            type: 'error',
-            message: t('Unable to load transactions for Amazon review.'),
-          },
-        }),
-      );
     }
   };
 
@@ -1928,7 +1859,6 @@ class AccountInternal extends PureComponent<
                 }
                 onSync={this.onSync}
                 onImport={this.onImport}
-                onAmazonImport={this.onAmazonImport}
                 onBatchDelete={this.onBatchDelete}
                 onBatchDuplicate={this.onBatchDuplicate}
                 onRunRules={this.onRunRules}
