@@ -25,6 +25,8 @@ import { useReport } from '#components/reports/useReport';
 import { useFormat } from '#hooks/useFormat';
 import { useSyncedPref } from '#hooks/useSyncedPref';
 
+import { CategorySpendingCard } from './CategorySpendingCard';
+
 type SpendingCardProps = {
   widgetId: string;
   isEditing?: boolean;
@@ -32,7 +34,15 @@ type SpendingCardProps = {
   onMetaChange: (newMeta: SpendingWidget['meta']) => void;
 };
 
-export function SpendingCard({
+export function SpendingCard(props: SpendingCardProps) {
+  const settings = props.meta?.categorySpending;
+  if (settings) {
+    return <CategorySpendingCard {...props} settings={settings} />;
+  }
+  return <SpendingComparisonCard {...props} />;
+}
+
+function SpendingComparisonCard({
   widgetId,
   isEditing,
   meta = {},

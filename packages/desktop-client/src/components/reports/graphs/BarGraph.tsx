@@ -80,6 +80,7 @@ type CustomTooltipProps = {
   balanceTypeOp?: balanceTypeOpType;
   yAxis?: string;
   format: (value: unknown, type: FormatType) => string;
+  netSpending?: boolean;
 };
 
 const CustomTooltip = ({
@@ -88,6 +89,7 @@ const CustomTooltip = ({
   balanceTypeOp,
   yAxis,
   format,
+  netSpending,
 }: CustomTooltipProps) => {
   const { t } = useTranslation();
 
@@ -146,10 +148,13 @@ const CustomTooltip = ({
             )}
             {['netDebts'].includes(balanceTypeOp) && (
               <AlignedText
-                left={t('Net Debts:')}
+                left={netSpending ? t('Net spending:') : t('Net Debts:')}
                 right={
                   <FinancialText>
-                    {format(payload[0].payload.netDebts, 'financial')}
+                    {format(
+                      (netSpending ? -1 : 1) * payload[0].payload.netDebts,
+                      'financial',
+                    )}
                   </FinancialText>
                 }
               />
@@ -227,6 +232,7 @@ type BarGraphProps = {
   showHiddenCategories?: boolean;
   showOffBudget?: boolean;
   showTooltip?: boolean;
+  netSpending?: boolean;
 };
 
 export function BarGraph({
@@ -240,6 +246,7 @@ export function BarGraph({
   showHiddenCategories,
   showOffBudget,
   showTooltip = true,
+  netSpending = false,
 }: BarGraphProps) {
   const animationProps = useRechartsAnimation();
   const navigate = useNavigate();
@@ -318,6 +325,7 @@ export function BarGraph({
                         balanceTypeOp={balanceTypeOp}
                         yAxis={yAxis}
                         format={format}
+                        netSpending={netSpending}
                       />
                     }
                     formatter={numberFormatterTooltip}
@@ -376,9 +384,9 @@ export function BarGraph({
                   stackId="a"
                   {...animationProps}
                   onMouseLeave={() => setPointer('')}
-                  onMouseEnter={() => setPointer('pointer')}
+                  onMouseEnter={() => !netSpending && setPointer('pointer')}
                   onClick={item => {
-                    if (compact && !showTooltip) {
+                    if (netSpending || (compact && !showTooltip)) {
                       return;
                     }
 
