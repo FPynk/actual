@@ -74,6 +74,13 @@ export type SpendingAverageRange =
       mode: 'all-time';
     };
 
+export type CategorySpendingSettings = {
+  kind: 'breakdown' | 'trends';
+  startMonth?: string;
+  endMonth?: string;
+  categoryIds?: string[];
+};
+
 export type SpendingWidget = AbstractWidget<
   'spending-card',
   {
@@ -85,6 +92,7 @@ export type SpendingWidget = AbstractWidget<
     isLive?: boolean;
     mode?: 'single-month' | 'budget' | 'average';
     averageRange?: SpendingAverageRange;
+    categorySpending?: CategorySpendingSettings;
   } | null
 >;
 export type BudgetAnalysisWidget = AbstractWidget<

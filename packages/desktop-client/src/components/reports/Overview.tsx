@@ -20,6 +20,7 @@ import type {
   DashboardWidgetEntity,
   ExportImportDashboard,
   MarkdownWidget,
+  SpendingWidget,
 } from '@actual-app/core/types/models';
 
 import { MOBILE_NAV_HEIGHT } from '#components/mobile/MobileNavTabs';
@@ -312,11 +313,13 @@ export function Overview({ dashboard }: OverviewProps) {
     type: T['type'],
     meta: T['meta'] = null,
   ) => {
+    const isCategorySpending =
+      type === 'spending-card' && meta && 'categorySpending' in meta;
     addDashboardWidgetMutation.mutate({
       widget: {
         type,
-        width: 4,
-        height: type === 'sankey-card' ? 3 : 2,
+        width: isCategorySpending ? 6 : 4,
+        height: isCategorySpending ? 4 : type === 'sankey-card' ? 3 : 2,
         meta,
         dashboard_page_id: dashboard.id,
       },
@@ -579,6 +582,20 @@ export function Overview({ dashboard }: OverviewProps) {
                         <Menu
                           slot="close"
                           onMenuSelect={item => {
+                            if (
+                              item === 'category-spending-breakdown' ||
+                              item === 'category-spending-trends'
+                            ) {
+                              onAddWidget<SpendingWidget>('spending-card', {
+                                categorySpending: {
+                                  kind:
+                                    item === 'category-spending-breakdown'
+                                      ? 'breakdown'
+                                      : 'trends',
+                                },
+                              });
+                              return;
+                            }
                             if (item === 'custom-report') {
                               void navigate('/reports/custom');
                               return;
@@ -626,6 +643,14 @@ export function Overview({ dashboard }: OverviewProps) {
                             {
                               name: 'spending-card' as const,
                               text: t('Spending analysis'),
+                            },
+                            {
+                              name: 'category-spending-breakdown' as const,
+                              text: t('Monthly Spending Breakdown'),
+                            },
+                            {
+                              name: 'category-spending-trends' as const,
+                              text: t('Category Spending Trends'),
                             },
                             ...(budgetAnalysisReportEnabled
                               ? [

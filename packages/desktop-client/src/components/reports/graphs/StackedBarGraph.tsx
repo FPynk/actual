@@ -17,6 +17,7 @@ import {
   BarChart,
   CartesianGrid,
   LabelList,
+  ReferenceLine,
   Tooltip,
   XAxis,
   YAxis,
@@ -204,6 +205,7 @@ type StackedBarGraphProps = {
   showOffBudget?: boolean;
   showTooltip?: boolean;
   interval?: string;
+  showZeroLine?: boolean;
 };
 
 export function StackedBarGraph({
@@ -218,6 +220,7 @@ export function StackedBarGraph({
   showOffBudget,
   showTooltip = true,
   interval,
+  showZeroLine = false,
 }: StackedBarGraphProps) {
   const animationProps = useRechartsAnimation();
   const navigate = useNavigate();
@@ -308,6 +311,9 @@ export function StackedBarGraph({
                   tickLine={{ stroke: theme.pageText }}
                   tickSize={0}
                 />
+              )}
+              {showZeroLine && (
+                <ReferenceLine y={0} stroke={theme.pageTextLight} />
               )}
               {data.legend
                 .slice(0)

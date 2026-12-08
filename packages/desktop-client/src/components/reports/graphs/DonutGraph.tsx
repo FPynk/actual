@@ -102,6 +102,7 @@ type DonutGraphProps = {
   showHiddenCategories?: boolean;
   showOffBudget?: boolean;
   showTooltip?: boolean;
+  solidPie?: boolean;
 };
 
 export function DonutGraph({
@@ -114,6 +115,7 @@ export function DonutGraph({
   showHiddenCategories,
   showOffBudget,
   showTooltip = true,
+  solidPie = false,
 }: DonutGraphProps) {
   const animationProps = useRechartsAnimation({ animationDuration: 500 });
 
@@ -385,7 +387,8 @@ export function DonutGraph({
                   {...animationProps}
                   animationBegin={100}
                   data={data[splitData]?.map(item => ({ ...item })) ?? []}
-                  innerRadius={chartInnerRadius}
+                  innerRadius={solidPie ? 0 : chartInnerRadius}
+                  outerRadius={solidPie ? chartOuterRadius : undefined}
                   labelLine={false}
                   label={e =>
                     viewLabels && !compact ? customLabel(e) : <div />
@@ -397,7 +400,7 @@ export function DonutGraph({
                     // Fix 3: optional chain data.legend to guard against undefined
                     const fill = data.legend?.[index]?.color ?? props.fill;
                     const isActive = index === activeIndex;
-                    if (isActive && showActiveShape) {
+                    if (!solidPie && isActive && showActiveShape) {
                       return compact ? (
                         <DonutActiveShapeMobile
                           {...(props as unknown as DonutActiveShapeProps)}
@@ -424,7 +427,9 @@ export function DonutGraph({
                   onMouseEnter={(_, index) => {
                     if (!isTouchDevice()) {
                       setActiveIndex(index);
-                      setPointer('pointer');
+                      if (!solidPie) {
+                        setPointer('pointer');
+                      }
                     }
                   }}
                   onClick={(item: ClickablePieItem, index) => {
@@ -432,6 +437,7 @@ export function DonutGraph({
                       setActiveIndex(index);
                     }
                     if (
+                      !solidPie &&
                       (!isTouchDevice() || activeIndex === index) &&
                       ((compact && showTooltip) || !compact)
                     ) {
