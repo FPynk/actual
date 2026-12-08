@@ -28,6 +28,6 @@ Refunds crossing month boundaries, refund-only months, excluded transfers/split 
 ## Task 2: Existing spending card variants and delivery
 
 - [ ] Add a Playwright flow in `e2e/category-spending.test.ts` checking both menu presets, refund totals, shorter range, filter independence, reload persistence, and empty state; capture the baseline missing presets.
-- [ ] Wire scoped metadata and menu presets in `dashboard.ts`, `Overview.tsx`, and `SpendingCard.tsx`; render `CategorySpendingCard.tsx` for the two presets and reuse BarGraph tooltips without drill-down. Render no new variants for legacy cards.
+- [ ] Wire scoped metadata and menu presets in `dashboard.ts`, `Overview.tsx`, and `SpendingCard.tsx`; render `CategorySpendingCard.tsx` for the two presets and reuse DonutGraph (solid pie) and StackedBarGraph without drill-down. Render no new variants for legacy cards.
 - [ ] Run the browser test with a disposable profile and synthetic budget. Run scoped typecheck/lint/format and branch diff checks; capture proof before and after.
 - [ ] Push the reviewed implementation against `integration/finance-app`. After current-head review and checks, merge, update the local checkout, then add both cards through the requested Main WIP dashboard UI without changing transactions.

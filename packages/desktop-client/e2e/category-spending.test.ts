@@ -64,26 +64,33 @@ test('adds independent spending views to the dashboard and saves their filters',
   const breakdown = page.getByRole('region', { name: breakdownName });
   const trends = page.getByRole('region', { name: trendsName });
   await expect(trends.getByText(/month to date/i)).toBeVisible();
-  await chooseCategories(page, breakdown, ['Food']);
+  await chooseCategories(page, breakdown, ['Food', 'General']);
   await chooseCategories(page, trends, ['Food', 'General']);
   await chooseMonth(breakdown.getByLabel('Month', { exact: true }), '2016-11');
+  await expect(breakdown.locator('.recharts-pie-sector')).toHaveCount(2);
+  await expect(trends.locator('.recharts-wrapper')).toHaveCount(1);
+  await expect(trends.locator('.recharts-bar')).toHaveCount(2);
   await chooseMonth(trends.getByLabel('From month'), '2016-11');
-  const foodTrend = trends.getByRole('region', { name: 'Food', exact: true });
-  await expect(foodTrend.locator('dt')).toHaveCount(3);
+  await trends.getByText('Exact amounts', { exact: true }).click();
+  await expect(trends.getByRole('row')).toHaveCount(4);
   await chooseMonth(trends.getByLabel('To month'), '2016-12');
+  await expect(trends.locator('tbody tr')).toHaveCount(2);
+  await trends.getByText('Exact amounts', { exact: true }).click();
 
   await breakdown.getByText('Exact amounts', { exact: true }).click();
   await expect(breakdown.getByText('75.00', { exact: true })).toBeVisible();
-  await foodTrend.getByText('Exact amounts', { exact: true }).click();
-  await expect(foodTrend.getByText('-10.00', { exact: true })).toBeVisible();
-  await expect(foodTrend.locator('dt')).toHaveCount(2);
+  const breakdownMonth = breakdown.getByLabel('Month', { exact: true });
+  await chooseMonth(breakdownMonth, '');
+  await expect(breakdownMonth).toHaveValue('2016-11', { timeout: 2500 });
+  await chooseMonth(breakdownMonth, '2017-02');
+  await expect(breakdownMonth).toHaveValue('2016-11', { timeout: 2500 });
+  await expect(breakdown.getByText('75.00', { exact: true })).toBeVisible();
+  await expect(trends.getByRole('row')).toHaveCount(3);
+  const december = trends.getByRole('row', { name: /Dec 16/ });
+  await expect(december.getByText('-10.00', { exact: true })).toBeVisible();
+  const november = trends.getByRole('row', { name: /Nov 16/ });
+  await expect(november.getByText('38.00', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('after.png') });
-  const generalTrend = trends.getByRole('region', {
-    name: 'General',
-    exact: true,
-  });
-  await generalTrend.getByText('Exact amounts', { exact: true }).click();
-  await expect(generalTrend.getByText('38.00', { exact: true })).toBeVisible();
 
   await chooseCategories(page, breakdown, []);
   await expect(
@@ -105,7 +112,5 @@ test('adds independent spending views to the dashboard and saves their filters',
   await expect(
     breakdown.getByText('Choose at least one category.'),
   ).toBeVisible();
-  await expect(
-    trends.getByRole('region', { name: 'Food', exact: true }),
-  ).toBeVisible();
+  await expect(trends.locator('.recharts-bar')).toHaveCount(2);
 });

@@ -13,12 +13,12 @@ Use Actual’s existing **Reports → Main WIP** dashboard to answer two questio
 
 ## Behavior
 
-| View | Controls | Result |
-| --- | --- | --- |
-| Monthly Spending Breakdown | Calendar month, defaulting to the current month; expense-category picker | One chart with a total for each selected category. |
-| Category Spending Trends | Month range, defaulting to the latest 12 calendar months; independent expense-category picker | A separate bar chart per selected category, with one bar per month, including zero-activity months. The range can be shortened. Label the current month as month to date when included. |
+| View                       | Controls                                                                                      | Result                                                                                                                                                                                                                                     |
+| -------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Monthly Spending Breakdown | Calendar month, defaulting to the current month; expense-category picker                      | A pie chart of positive net spending by category. Refund-only (negative net) categories appear in exact amounts, not as misleading pie slices.                                                                                             |
+| Category Spending Trends   | Month range, defaulting to the latest 12 calendar months; independent expense-category picker | One stacked bar per month, with differently colored segments for the categories. Include zero-activity months and put negative net amounts below zero. The range can be shortened. Label the current month as month to date when included. |
 
-Use existing settings to keep category choices separate. Exact amounts are available by hover, tap, or equivalent accessible interaction; there is no transaction drill-down. Make an empty category selection or no activity clear rather than silently switching to a different selection.
+Use existing settings to keep category choices separate. Exact amounts are available by hover, tap, or equivalent accessible interaction; there is no transaction drill-down. Make an empty category selection or no activity clear rather than silently switching to a different selection. Retain explicitly selected categories if they are later hidden. An invalid or blank month reverts to the period still displayed.
 
 Both views show net spending by transaction date, using categorized expense activity in on-budget accounts. Exclude transfers and uncategorized entries, and count categorized split children without counting their parent again. An inflow to an expense category offsets that category’s spending in the month the inflow posts; neither receipt data nor linking the original purchase is required. Show a negative net spending amount when returns exceed purchases. Respect existing handling for incompatible currencies rather than silently combining them.
 

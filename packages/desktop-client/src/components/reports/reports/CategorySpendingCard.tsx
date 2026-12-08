@@ -5,7 +5,6 @@ import { Trans, useTranslation } from 'react-i18next';
 import { Button } from '@actual-app/components/button';
 import { Input } from '@actual-app/components/input';
 import { Popover } from '@actual-app/components/popover';
-import { theme } from '@actual-app/components/theme';
 import { View, viewStyles } from '@actual-app/components/view';
 import {
   addMonths,
@@ -19,13 +18,10 @@ import type {
   CategorySpendingSettings,
   SpendingWidget,
 } from '@actual-app/core/types/models';
-import type { DataEntity } from '@actual-app/core/types/models/reports';
 
-import { FinancialText } from '#components/FinancialText';
-import { PrivacyFilter } from '#components/PrivacyFilter';
 import { CategorySelector } from '#components/reports/CategorySelector';
+import { getColorScale } from '#components/reports/chart-theme';
 import { NON_DRAGGABLE_AREA_CLASS_NAME } from '#components/reports/constants';
-import { BarGraph } from '#components/reports/graphs/BarGraph';
 import { LoadingIndicator } from '#components/reports/LoadingIndicator';
 import { ReportCard } from '#components/reports/ReportCard';
 import { ReportCardName } from '#components/reports/ReportCardName';
@@ -36,9 +32,9 @@ import {
 import type { CategorySpendingRow } from '#components/reports/spreadsheets/categorySpendingSeries';
 import { makeExpenditureMetricsQuery } from '#components/reports/spreadsheets/expenditureMetricsQuery';
 import { useCategories } from '#hooks/useCategories';
-import { useFormat } from '#hooks/useFormat';
-import { usePrivacyMode } from '#hooks/usePrivacyMode';
 import { liveQuery } from '#queries/liveQuery';
+
+import { NetSpendingPie, NetSpendingTrends } from './CategorySpendingCharts';
 
 type CategorySpendingCardProps = {
   widgetId: string;
@@ -110,22 +106,21 @@ function CategorySpendingView({
   const toInputId = useId();
   const { data: categories } = useCategories();
   const groups = (categories?.grouped ?? [])
-    .filter(group => !group.is_income && !group.hidden)
+    .filter(group => !group.is_income)
     .map(group => ({
       ...group,
       categories:
-        group.categories?.filter(
-          category => !category.is_income && !category.hidden,
-        ) ?? [],
+        group.categories?.filter(category => !category.is_income) ?? [],
     }))
     .filter(group => group.categories.length > 0);
   const expenseCategories = groups.flatMap(group => group.categories);
-  const selected =
-    settings.categoryIds === undefined
-      ? expenseCategories
-      : expenseCategories.filter(category =>
-          settings.categoryIds?.includes(category.id),
-        );
+  const selected = !Array.isArray(settings.categoryIds)
+    ? groups
+        .filter(group => !group.hidden)
+        .flatMap(group => group.categories.filter(category => !category.hidden))
+    : expenseCategories.filter(category =>
+        settings.categoryIds?.includes(category.id),
+      );
   const current = currentMonth();
   const months = resolveCategorySpendingMonths(settings, current);
   const from = months[0];
@@ -176,6 +171,19 @@ function CategorySpendingView({
   const hasActivity = series?.some(category =>
     category.amounts.some(amount => amount !== 0),
   );
+  const palette = getColorScale('qualitative');
+  const colors = new Map(
+    expenseCategories.map((category, index) => [
+      category.id,
+      palette[index % palette.length],
+    ]),
+  );
+  const chartCategories = series?.map((entry, index) => ({
+    id: entry.categoryId,
+    name: selected[index].name,
+    color: colors.get(entry.categoryId) ?? palette[0],
+    amounts: entry.amounts,
+  }));
 
   return (
     <>
@@ -256,7 +264,7 @@ function CategorySpendingView({
               Spending could not be loaded. Try reloading the dashboard.
             </Trans>
           </span>
-        ) : !series ? (
+        ) : !chartCategories ? (
           <LoadingIndicator />
         ) : (
           <>
@@ -266,34 +274,15 @@ function CategorySpendingView({
               </span>
             )}
             {monthly ? (
-              <SpendingChart
-                rows={series.map((entry, index) => ({
-                  id: entry.categoryId,
-                  label: selected[index].name,
-                  amount: entry.amounts[0],
+              <NetSpendingPie categories={chartCategories} />
+            ) : (
+              <NetSpendingTrends
+                categories={chartCategories}
+                months={months.map(month => ({
+                  id: month,
+                  label: monthLabel(month),
                 }))}
               />
-            ) : (
-              series.map((entry, index) => (
-                <section
-                  key={entry.categoryId}
-                  className={viewStyles}
-                  aria-label={selected[index].name}
-                  style={{ flexShrink: 0 }}
-                >
-                  <h3 style={{ margin: '0 0 4px', fontSize: 14 }}>
-                    {selected[index].name}
-                  </h3>
-                  <SpendingChart
-                    monthlyTrend
-                    rows={months.map((month, monthIndex) => ({
-                      id: month,
-                      label: monthLabel(month),
-                      amount: entry.amounts[monthIndex],
-                    }))}
-                  />
-                </section>
-              ))
             )}
           </>
         )}
@@ -318,7 +307,6 @@ function SpendingMonthInput({
   onCommit: (value: string) => void;
 }) {
   const { t } = useTranslation();
-  const [invalid, setInvalid] = useState(false);
   return (
     <label htmlFor={id} style={{ display: 'grid', gap: 3 }}>
       {label}
@@ -331,14 +319,14 @@ function SpendingMonthInput({
         placeholder={t('YYYY-MM')}
         min={min}
         max={max}
-        aria-invalid={invalid || undefined}
-        onUpdate={value => {
+        onUpdate={(value, event) => {
           const valid =
             /^\d{4}-(0[1-9]|1[0-2])$/.test(value) &&
             (!min || value >= min) &&
             value <= max;
-          setInvalid(!valid);
-          if (valid && value !== month) {
+          if (!valid) {
+            event.currentTarget.value = month;
+          } else if (value !== month) {
             onCommit(value);
           }
         }}
@@ -395,89 +383,5 @@ function CategorySpendingPicker({
         </Dialog>
       </Popover>
     </DialogTrigger>
-  );
-}
-
-function SpendingChart({
-  rows,
-  monthlyTrend = false,
-}: {
-  rows: { id: string; label: string; amount: number }[];
-  monthlyTrend?: boolean;
-}) {
-  const format = useFormat();
-  const privacyMode = usePrivacyMode();
-  const totals = (amount: number) => ({
-    totalDebts: 0,
-    totalAssets: 0,
-    netAssets: 0,
-    netDebts: -amount,
-    totalTotals: 0,
-    totalBudgeted: 0,
-  });
-  const graphData: DataEntity = {
-    ...totals(0),
-    data: monthlyTrend
-      ? []
-      : rows.map(row => ({
-          id: row.id,
-          name: row.label,
-          intervalData: [],
-          ...totals(row.amount),
-        })),
-    intervalData: monthlyTrend
-      ? rows.map(row => ({ date: row.label, ...totals(row.amount) }))
-      : [],
-    legend: rows.map(row => ({
-      id: row.id,
-      name: row.label,
-      dataKey: row.id,
-      color: theme.reportsBlue,
-    })),
-  };
-
-  return (
-    <View style={{ flexShrink: 0, minWidth: 0 }}>
-      <View style={{ height: 136 }}>
-        <BarGraph
-          compact
-          style={{ flex: 1 }}
-          data={graphData}
-          filters={[]}
-          groupBy={monthlyTrend ? 'Interval' : 'Category'}
-          balanceTypeOp="netDebts"
-          viewLabels={false}
-          showTooltip={!privacyMode}
-          netSpending
-        />
-      </View>
-      <details>
-        <summary>
-          <Trans>Exact amounts</Trans>
-        </summary>
-        <dl style={{ margin: '4px 0' }}>
-          {rows.map(row => (
-            <View
-              key={row.id}
-              style={{
-                flexDirection: 'row',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 4,
-              }}
-            >
-              <dt>{row.label}</dt>
-              <dd style={{ margin: 0 }}>
-                <PrivacyFilter>
-                  <FinancialText>
-                    {format(row.amount, 'financial')}
-                  </FinancialText>
-                </PrivacyFilter>
-              </dd>
-            </View>
-          ))}
-        </dl>
-      </details>
-    </View>
   );
 }
