@@ -2,10 +2,24 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildCategorySpendingSeries,
+  getCategorySpendingColors,
   resolveCategorySpendingMonths,
 } from './categorySpendingSeries';
 
 describe('category spending', () => {
+  it('gives sparse displayed categories different colors and shades the palette for larger selections', () => {
+    const palette = ['teal', 'orange', 'blue'];
+    const categoryIds = Array.from(
+      { length: 20 },
+      (_, index) => `category-${index}`,
+    );
+    expect(
+      getCategorySpendingColors([categoryIds[0], categoryIds[9]], palette),
+    ).toEqual(['teal', 'orange']);
+    const manyColors = getCategorySpendingColors(categoryIds, palette);
+    expect(new Set(manyColors).size).toBe(20);
+  });
+
   it('nets refunds on their posted dates and excludes non-spending rows', () => {
     const groceryPurchase = {
       category: 'groceries',

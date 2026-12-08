@@ -68,6 +68,10 @@ test('adds independent spending views to the dashboard and saves their filters',
   await chooseCategories(page, trends, ['Food', 'General']);
   await chooseMonth(breakdown.getByLabel('Month', { exact: true }), '2016-11');
   await expect(breakdown.locator('.recharts-pie-sector')).toHaveCount(2);
+  const sliceColors = await breakdown
+    .locator('.recharts-pie-sector path')
+    .evaluateAll(slices => slices.map(slice => slice.getAttribute('fill')));
+  expect(new Set(sliceColors).size).toBe(2);
   await expect(trends.locator('.recharts-wrapper')).toHaveCount(1);
   await expect(trends.locator('.recharts-bar')).toHaveCount(2);
   await chooseMonth(trends.getByLabel('From month'), '2016-11');
@@ -90,6 +94,12 @@ test('adds independent spending views to the dashboard and saves their filters',
   await expect(december.getByText('-10.00', { exact: true })).toBeVisible();
   const november = trends.getByRole('row', { name: /Nov 16/ });
   await expect(november.getByText('38.00', { exact: true })).toBeVisible();
+  const stackColors = await trends
+    .locator('.recharts-bar-rectangle path')
+    .evaluateAll(segments =>
+      segments.map(segment => segment.getAttribute('fill')),
+    );
+  expect(new Set(stackColors).size).toBe(2);
   await page.screenshot({ path: testInfo.outputPath('after.png') });
 
   await chooseCategories(page, breakdown, []);

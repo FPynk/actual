@@ -27,6 +27,7 @@ import { ReportCard } from '#components/reports/ReportCard';
 import { ReportCardName } from '#components/reports/ReportCardName';
 import {
   buildCategorySpendingSeries,
+  getCategorySpendingColors,
   resolveCategorySpendingMonths,
 } from '#components/reports/spreadsheets/categorySpendingSeries';
 import type { CategorySpendingRow } from '#components/reports/spreadsheets/categorySpendingSeries';
@@ -171,17 +172,14 @@ function CategorySpendingView({
   const hasActivity = series?.some(category =>
     category.amounts.some(amount => amount !== 0),
   );
-  const palette = getColorScale('qualitative');
-  const colors = new Map(
-    expenseCategories.map((category, index) => [
-      category.id,
-      palette[index % palette.length],
-    ]),
+  const colors = getCategorySpendingColors(
+    selected.map(category => category.id),
+    getColorScale('qualitative'),
   );
   const chartCategories = series?.map((entry, index) => ({
     id: entry.categoryId,
     name: selected[index].name,
-    color: colors.get(entry.categoryId) ?? palette[0],
+    color: colors[index],
     amounts: entry.amounts,
   }));
 

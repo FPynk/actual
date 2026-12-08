@@ -10,6 +10,24 @@ export type CategorySpendingRow = {
   accountOffBudget: boolean;
 };
 
+export function getCategorySpendingColors(
+  displayedCategoryIds: readonly string[],
+  palette: readonly string[],
+) {
+  return displayedCategoryIds.map((_, index) => {
+    const color = palette[index % palette.length];
+    const round = Math.floor(index / palette.length);
+    if (round === 0 || palette.length < 2) {
+      return color;
+    }
+    const accent =
+      palette[
+        (index + 1 + ((round - 1) % (palette.length - 1))) % palette.length
+      ];
+    return `color-mix(in srgb, ${color} ${100 - 40 / round}%, ${accent})`;
+  });
+}
+
 export function resolveCategorySpendingMonths(
   settings: CategorySpendingSettings,
   currentMonth: string,
