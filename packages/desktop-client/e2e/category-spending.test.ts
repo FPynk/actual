@@ -235,7 +235,20 @@ test('adds independent spending views to the dashboard and saves their filters',
     })
     .toBe(true);
   await breakdown.screenshot({ path: testInfo.outputPath('narrow.png') });
-  await novemberBar.tap();
+  // Finish scrolling the previously offscreen card before simulating a tap.
+  await novemberBar.scrollIntoViewIfNeeded();
+  await page.evaluate(
+    () =>
+      new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  const tapTarget = await novemberBar.boundingBox();
+  if (!tapTarget) throw new Error('November bar is not visible for tapping');
+  await page.touchscreen.tap(
+    tapTarget.x + tapTarget.width / 2,
+    tapTarget.y + tapTarget.height / 2,
+  );
   await expect(popup).toBeVisible();
   const narrowPopup = await popup.boundingBox();
   expect(narrowPopup?.x).toBeGreaterThanOrEqual(0);
