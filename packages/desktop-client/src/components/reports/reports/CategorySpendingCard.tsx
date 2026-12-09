@@ -275,6 +275,7 @@ function CategorySpendingView({
               <NetSpendingPie categories={chartCategories} />
             ) : (
               <NetSpendingTrends
+                key={JSON.stringify([range, selected.map(({ id }) => id)])}
                 categories={chartCategories}
                 months={months.map(month => ({
                   id: month,

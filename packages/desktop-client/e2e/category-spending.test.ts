@@ -4,6 +4,8 @@ import { expect, test } from './fixtures';
 import { ConfigurationPage } from './page-models/configuration-page';
 import { Navigation } from './page-models/navigation';
 
+test.use({ hasTouch: true });
+
 async function chooseCategories(page: Page, widget: Locator, names: string[]) {
   await widget.getByRole('button', { name: 'Choose categories' }).click();
   const categories = page.getByRole('dialog', { name: 'Choose categories' });
@@ -25,6 +27,24 @@ test('adds independent spending views to the dashboard and saves their filters',
   await page.goto('/');
   await new ConfigurationPage(page).startFresh();
   const navigation = new Navigation(page);
+  const extraCategories = ['Travel', 'Clothing', 'Repairs'];
+  await page.evaluate(async names => {
+    const { $send, __TANSTACK_QUERY_CLIENT__ } = window as Window & {
+      $send: (type: string, args: unknown) => Promise<string>;
+      __TANSTACK_QUERY_CLIENT__: {
+        invalidateQueries: (options: { queryKey: string[] }) => Promise<void>;
+      };
+    };
+    const groupId = await $send('category-group-create', {
+      name: 'Synthetic expenses',
+    });
+    for (const name of names) {
+      await $send('category-create', { name, groupId });
+    }
+    await __TANSTACK_QUERY_CLIENT__.invalidateQueries({
+      queryKey: ['categories', 'lists'],
+    });
+  }, extraCategories);
   const account = await navigation.createAccount({
     name: 'Test Checking',
     balance: 0,
@@ -34,10 +54,14 @@ test('adds independent spending views to the dashboard and saves their filters',
     { date: '11/05/2016', credit: '25.00', category: 'Food' },
     { date: '11/06/2016', debit: '60.00', category: 'General' },
     { date: '12/09/2016', credit: '10.00', category: 'Food' },
+    { date: '11/12/2016', debit: '7.50', category: 'Bills (Flexible)' },
+    { date: '11/12/2016', debit: '13.30', category: 'Travel' },
+    { date: '11/12/2016', debit: '15.50', category: 'Clothing' },
+    { date: '11/12/2016', credit: '4.75', category: 'Repairs' },
     { date: '11/14/2016', debit: '200.00', payee: 'Uncategorized Shop' },
   ]) {
     await account.createSingleTransaction({
-      payee: 'Synthetic Shop',
+      payee: `Synthetic ${entry.category ?? 'Shop'}`,
       ...entry,
     });
   }
@@ -63,12 +87,17 @@ test('adds independent spending views to the dashboard and saves their filters',
   const trends = page.getByRole('region', { name: trendsName });
   await expect(trends.getByText(/month to date/i)).toBeVisible();
   await chooseCategories(page, breakdown, ['Food', 'General', 'Savings']);
-  await chooseCategories(page, trends, ['Food', 'General']);
+  const trendCategories = [
+    'Food',
+    'General',
+    'Bills',
+    'Bills (Flexible)',
+    'Savings',
+    ...extraCategories,
+  ];
+  await chooseCategories(page, trends, trendCategories);
   await chooseMonth(breakdown.getByLabel('Month', { exact: true }), '2016-11');
   await expect(breakdown.locator('.recharts-pie-sector')).toHaveCount(2);
-  if (process.env.FIN122_CAPTURE_BASELINE) {
-    await breakdown.screenshot({ path: testInfo.outputPath('before.png') });
-  }
   await expect(breakdown.getByText('75.00', { exact: true })).toBeVisible({
     timeout: 2500,
   });
@@ -94,13 +123,91 @@ test('adds independent spending views to the dashboard and saves their filters',
     );
   expect(sliceColors).toEqual(swatchColors.slice(0, 2));
   await expect(trends.locator('.recharts-wrapper')).toHaveCount(1);
-  await expect(trends.locator('.recharts-bar')).toHaveCount(2);
   await chooseMonth(trends.getByLabel('From month'), '2016-11');
-  await trends.getByText('Exact amounts', { exact: true }).click();
-  await expect(trends.getByRole('row')).toHaveCount(4);
   await chooseMonth(trends.getByLabel('To month'), '2016-12');
-  await expect(trends.locator('tbody tr')).toHaveCount(2);
-  await trends.getByText('Exact amounts', { exact: true }).click();
+  const firstSegment = trends.locator('.recharts-bar-rectangle path').first();
+  const popup = page.getByRole('dialog', { name: /Spending breakdown.*16/i });
+  await firstSegment.hover();
+  await expect(trends.locator('.recharts-tooltip-wrapper')).toContainText(
+    '...',
+  );
+  await expect(popup).toBeHidden();
+  if (process.env.FIN123_CAPTURE_BASELINE) {
+    await trends.screenshot({ path: testInfo.outputPath('before.png') });
+  }
+  await firstSegment.click();
+  await expect(popup).toBeVisible({ timeout: 3000 });
+  // Leave the dialog idle past its delayed focus adjustment.
+  await page.waitForTimeout(800);
+  await expect(popup).toHaveAccessibleName('Spending breakdown: Nov 16');
+  await expect(popup.locator('dt')).toHaveCount(8);
+  for (const amount of [
+    '75.00',
+    '98.00',
+    '10.00',
+    '7.50',
+    '13.30',
+    '15.50',
+    '-4.75',
+    '214.55',
+  ]) {
+    await expect(popup.getByText(amount, { exact: true })).toBeVisible();
+  }
+  await expect(popup.getByText('Savings', { exact: true })).toHaveCount(0);
+  await expect(trends.getByText('Exact amounts', { exact: true })).toHaveCount(
+    0,
+  );
+  await popup.getByText('Net total').hover();
+  await expect(popup).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('after.png') });
+
+  await page.setViewportSize({ width: 1280, height: 510 });
+  await firstSegment.click();
+  const categoryAmounts = popup.getByRole('region', {
+    name: 'Category amounts',
+  });
+  await categoryAmounts.hover();
+  await page.mouse.wheel(0, 200);
+  await expect
+    .poll(() => categoryAmounts.evaluate(el => el.scrollTop))
+    .toBeGreaterThan(0);
+  await expect(popup).toBeVisible();
+  const decemberBar = trends.getByRole('button', {
+    name: 'View Dec 16 spending breakdown',
+  });
+  await decemberBar.click();
+  await expect(popup).toHaveAccessibleName('Spending breakdown: Dec 16');
+  await expect(popup.locator('dt')).toHaveText(['Food', 'Net total']);
+  await expect(popup.locator('dd')).toHaveText(['-10.00', '-10.00']);
+  await expect.poll(() => categoryAmounts.evaluate(el => el.scrollTop)).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(popup).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  const novemberBar = trends.getByRole('button', {
+    name: 'View Nov 16 spending breakdown',
+  });
+  await novemberBar.focus();
+  await page.keyboard.press('Space');
+  await expect(popup).toHaveAccessibleName('Spending breakdown: Nov 16');
+  await page.keyboard.press('Escape');
+  await expect(novemberBar).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(popup).toHaveAccessibleName('Spending breakdown: Nov 16');
+  await popup.getByRole('button', { name: 'Close' }).click();
+  await expect(popup).toBeHidden();
+  await novemberBar.click();
+  await trends.getByText('Category Spending Trends', { exact: true }).click();
+  await expect(popup).toBeHidden();
+  await novemberBar.click();
+  await chooseCategories(page, trends, ['Food', 'General']);
+  await expect(popup).toBeHidden();
+
+  await page.getByRole('button', { name: 'Enable privacy mode' }).click();
+  await expect(novemberBar).toHaveCount(0);
+  await firstSegment.click();
+  await expect(popup).toBeHidden();
+  await page.getByRole('button', { name: 'Disable privacy mode' }).click();
 
   const breakdownMonth = breakdown.getByLabel('Month', { exact: true });
   await chooseMonth(breakdownMonth, '');
@@ -108,18 +215,12 @@ test('adds independent spending views to the dashboard and saves their filters',
   await chooseMonth(breakdownMonth, '2017-02');
   await expect(breakdownMonth).toHaveValue('2016-11', { timeout: 2500 });
   await expect(breakdown.getByText('75.00', { exact: true })).toBeVisible();
-  await expect(trends.getByRole('row')).toHaveCount(3);
-  const december = trends.getByRole('row', { name: /Dec 16/ });
-  await expect(december.getByText('-10.00', { exact: true })).toBeVisible();
-  const november = trends.getByRole('row', { name: /Nov 16/ });
-  await expect(november.getByText('98.00', { exact: true })).toBeVisible();
   const stackColors = await trends
     .locator('.recharts-bar-rectangle path')
     .evaluateAll(segments =>
       segments.map(segment => segment.getAttribute('fill')),
     );
   expect(new Set(stackColors).size).toBe(2);
-  await breakdown.screenshot({ path: testInfo.outputPath('after.png') });
 
   await page.setViewportSize({ width: 360, height: 800 });
   await expect
@@ -134,6 +235,27 @@ test('adds independent spending views to the dashboard and saves their filters',
     })
     .toBe(true);
   await breakdown.screenshot({ path: testInfo.outputPath('narrow.png') });
+  // Finish scrolling the previously offscreen card before simulating a tap.
+  await novemberBar.scrollIntoViewIfNeeded();
+  await page.evaluate(
+    () =>
+      new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  const tapTarget = await novemberBar.boundingBox();
+  if (!tapTarget) throw new Error('November bar is not visible for tapping');
+  await page.touchscreen.tap(
+    tapTarget.x + tapTarget.width / 2,
+    tapTarget.y + tapTarget.height / 2,
+  );
+  await expect(popup).toBeVisible();
+  const narrowPopup = await popup.boundingBox();
+  expect(narrowPopup?.x).toBeGreaterThanOrEqual(0);
+  expect(
+    (narrowPopup?.x ?? 0) + (narrowPopup?.width ?? Infinity),
+  ).toBeLessThanOrEqual(360);
+  await popup.getByRole('button', { name: 'Close' }).click();
   await page.setViewportSize({ width: 1280, height: 720 });
 
   await chooseMonth(breakdownMonth, '2016-12');

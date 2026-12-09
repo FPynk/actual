@@ -17,6 +17,7 @@ import {
   BarChart,
   CartesianGrid,
   LabelList,
+  Rectangle,
   ReferenceLine,
   Tooltip,
   XAxis,
@@ -206,6 +207,7 @@ type StackedBarGraphProps = {
   showTooltip?: boolean;
   interval?: string;
   showZeroLine?: boolean;
+  onIntervalSelect?: (intervalId: string) => void;
 };
 
 export function StackedBarGraph({
@@ -221,7 +223,9 @@ export function StackedBarGraph({
   showTooltip = true,
   interval,
   showZeroLine = false,
+  onIntervalSelect,
 }: StackedBarGraphProps) {
+  const { t } = useTranslation();
   const animationProps = useRechartsAnimation();
   const navigate = useNavigate();
   const { data: categories = { grouped: [], list: [] } } = useCategories();
@@ -233,6 +237,15 @@ export function StackedBarGraph({
 
   const [pointer, setPointer] = useState('');
   const [tooltip, setTooltip] = useState('');
+
+  const keyboardSeriesByInterval = new Map(
+    onIntervalSelect
+      ? data.intervalData.map(row => [
+          row.intervalStartDate,
+          data.legend.find(entry => row[entry.dataKey] !== 0)?.dataKey,
+        ])
+      : [],
+  );
 
   const largestValue = data.intervalData
     .map(c => c[balanceTypeOp])
@@ -325,6 +338,48 @@ export function StackedBarGraph({
                     stackId="a"
                     fill={entry.color}
                     {...animationProps}
+                    shape={
+                      onIntervalSelect &&
+                      (props => {
+                        const intervalId = props.payload?.intervalStartDate;
+                        const month = props.payload?.date;
+                        const rectangle = <Rectangle {...props} />;
+                        if (
+                          typeof intervalId !== 'string' ||
+                          typeof month !== 'string' ||
+                          keyboardSeriesByInterval.get(intervalId) !==
+                            entry.dataKey
+                        ) {
+                          return rectangle;
+                        }
+                        return (
+                          <g
+                            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- HTML buttons cannot wrap SVG chart segments.
+                            role="button"
+                            tabIndex={0}
+                            aria-haspopup="dialog"
+                            aria-label={t('View {{month}} spending breakdown', {
+                              month,
+                            })}
+                            className={css({
+                              '&:focus-visible path': {
+                                stroke: theme.pageText,
+                                strokeWidth: 2,
+                              },
+                            })}
+                            onKeyDown={event => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onIntervalSelect(intervalId);
+                              }
+                            }}
+                          >
+                            {rectangle}
+                          </g>
+                        );
+                      })
+                    }
                     onMouseLeave={() => {
                       setPointer('');
                       setTooltip('');
@@ -335,28 +390,34 @@ export function StackedBarGraph({
                         setPointer('pointer');
                       }
                     }}
-                    onClick={e =>
-                      ((compact && showTooltip) || !compact) &&
-                      groupBy !== 'Interval' &&
-                      showActivity({
-                        navigate,
-                        categories,
-                        accounts,
-                        balanceTypeOp,
-                        filters,
-                        showHiddenCategories,
-                        showOffBudget,
-                        type: 'time',
-                        startDate: e.payload?.intervalStartDate,
-                        endDate: e.payload?.intervalEndDate,
-                        field: groupBy.toLowerCase(),
-                        id: entry.id,
-                        uncategorizedId: entry.uncategorizedId,
-                        bucketTagNames: entry.bucketTagNames,
-                        scopeTagNames: data.scopeTagNames,
-                        interval,
-                      })
-                    }
+                    onClick={e => {
+                      const intervalId = e.payload?.intervalStartDate;
+                      if (onIntervalSelect && typeof intervalId === 'string') {
+                        onIntervalSelect(intervalId);
+                      } else if (
+                        ((compact && showTooltip) || !compact) &&
+                        groupBy !== 'Interval'
+                      ) {
+                        showActivity({
+                          navigate,
+                          categories,
+                          accounts,
+                          balanceTypeOp,
+                          filters,
+                          showHiddenCategories,
+                          showOffBudget,
+                          type: 'time',
+                          startDate: e.payload?.intervalStartDate,
+                          endDate: e.payload?.intervalEndDate,
+                          field: groupBy.toLowerCase(),
+                          id: entry.id,
+                          uncategorizedId: entry.uncategorizedId,
+                          bucketTagNames: entry.bucketTagNames,
+                          scopeTagNames: data.scopeTagNames,
+                          interval,
+                        });
+                      }
+                    }}
                   >
                     {viewLabels && !compact && (
                       <LabelList
