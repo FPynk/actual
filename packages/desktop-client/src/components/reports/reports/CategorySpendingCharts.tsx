@@ -235,7 +235,12 @@ export function NetSpendingTrends({
                 aria-label={t('Category amounts')}
                 // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Make overflow scrollable by keyboard.
                 tabIndex={0}
-                style={{ maxHeight: 'min(260px, 30vh)', overflowY: 'auto' }}
+                style={{
+                  maxHeight: 'min(260px, 30vh)',
+                  overflowY: 'auto',
+                  // Overlay scrollbars do not reserve room beside the amounts.
+                  paddingInlineEnd: 16,
+                }}
               >
                 <MonthAmounts categories={categories} index={selectedIndex} />
               </section>

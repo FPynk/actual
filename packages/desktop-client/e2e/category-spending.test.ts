@@ -172,6 +172,26 @@ test('adds independent spending views to the dashboard and saves their filters',
     .poll(() => categoryAmounts.evaluate(el => el.scrollTop))
     .toBeGreaterThan(0);
   await expect(popup).toBeVisible();
+  const clearanceFromScrollbar = await categoryAmounts.evaluate(el => {
+    const contentRight = el.getBoundingClientRect().left + el.clientWidth;
+    return Math.min(
+      ...Array.from(
+        el.querySelectorAll('dd'),
+        amount => contentRight - amount.getBoundingClientRect().right,
+      ),
+    );
+  });
+  expect(clearanceFromScrollbar).toBeGreaterThanOrEqual(15);
+  await categoryAmounts.press('Home');
+  await expect.poll(() => categoryAmounts.evaluate(el => el.scrollTop)).toBe(0);
+  await categoryAmounts.press('End');
+  await expect
+    .poll(() =>
+      categoryAmounts.evaluate(
+        el => el.scrollHeight - el.clientHeight - el.scrollTop,
+      ),
+    )
+    .toBeLessThan(1);
   const decemberBar = trends.getByRole('button', {
     name: 'View Dec 16 spending breakdown',
   });
@@ -179,6 +199,9 @@ test('adds independent spending views to the dashboard and saves their filters',
   await expect(popup).toHaveAccessibleName('Spending breakdown: Dec 16');
   await expect(popup.locator('dt')).toHaveText(['Food', 'Net total']);
   await expect(popup.locator('dd')).toHaveText(['-10.00', '-10.00']);
+  expect(
+    await categoryAmounts.evaluate(el => el.scrollHeight <= el.clientHeight),
+  ).toBe(true);
   await expect.poll(() => categoryAmounts.evaluate(el => el.scrollTop)).toBe(0);
   await page.keyboard.press('Escape');
   await expect(popup).toBeHidden();
@@ -235,8 +258,9 @@ test('adds independent spending views to the dashboard and saves their filters',
     })
     .toBe(true);
   await breakdown.screenshot({ path: testInfo.outputPath('narrow.png') });
-  // Finish scrolling the previously offscreen card before simulating a tap.
-  await novemberBar.scrollIntoViewIfNeeded();
+  // Scroll the card before targeting the bar, which can remount as it resizes.
+  await trends.scrollIntoViewIfNeeded();
+  await expect(novemberBar).toBeInViewport();
   await page.evaluate(
     () =>
       new Promise<void>(resolve =>
@@ -255,6 +279,9 @@ test('adds independent spending views to the dashboard and saves their filters',
   expect(
     (narrowPopup?.x ?? 0) + (narrowPopup?.width ?? Infinity),
   ).toBeLessThanOrEqual(360);
+  expect(
+    await categoryAmounts.evaluate(el => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
   await popup.getByRole('button', { name: 'Close' }).click();
   await page.setViewportSize({ width: 1280, height: 720 });
 
