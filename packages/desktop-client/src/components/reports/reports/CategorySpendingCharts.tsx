@@ -1,5 +1,9 @@
+import { useRef, useState } from 'react';
+import { Dialog, Heading } from 'react-aria-components';
 import { Trans, useTranslation } from 'react-i18next';
 
+import { Button } from '@actual-app/components/button';
+import { Popover } from '@actual-app/components/popover';
 import { View } from '@actual-app/components/view';
 import type { DataEntity } from '@actual-app/core/types/models';
 
@@ -140,7 +144,17 @@ export function NetSpendingTrends({
   categories: SpendingCategory[];
   months: { id: string; label: string }[];
 }) {
+  const { t } = useTranslation();
   const privacyMode = usePrivacyMode();
+  const chartRef = useRef<HTMLDivElement>(null);
+  const [selectedMonthId, setSelectedMonthId] = useState<string>();
+  if (privacyMode && selectedMonthId) {
+    setSelectedMonthId(undefined);
+  }
+  const selectedIndex = privacyMode
+    ? -1
+    : months.findIndex(month => month.id === selectedMonthId);
+  const selectedMonth = months[selectedIndex];
   const data: DataEntity = {
     ...emptyTotals,
     legend: spendingLegend(categories),
@@ -153,12 +167,13 @@ export function NetSpendingTrends({
         ]),
       ),
       date: month.label,
+      intervalStartDate: month.id,
     })),
   };
 
   return (
     <>
-      <View style={{ height: 190, flexShrink: 0 }}>
+      <View ref={chartRef} style={{ height: 190, flexShrink: 0 }}>
         <StackedBarGraph
           style={{ flex: 1 }}
           data={data}
@@ -170,46 +185,110 @@ export function NetSpendingTrends({
           showTooltip={!privacyMode}
           showZeroLine
           compact
+          onIntervalSelect={privacyMode ? undefined : setSelectedMonthId}
         />
       </View>
       <CategoryLegend categories={categories} />
-      <details>
-        <summary>
-          <Trans>Exact amounts</Trans>
-        </summary>
-        <View style={{ overflowX: 'auto' }}>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">
-                  <Trans>Month</Trans>
-                </th>
-                {categories.map(category => (
-                  <th key={category.id} scope="col">
-                    {category.name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {months.map((month, index) => (
-                <tr key={month.id}>
-                  <th scope="row">{month.label}</th>
-                  {categories.map(category => (
-                    <td
-                      key={category.id}
-                      style={{ padding: '2px 6px', textAlign: 'right' }}
-                    >
-                      <ExactAmount amount={category.amounts[index]} />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </View>
-      </details>
+      {selectedMonth && (
+        <Popover
+          triggerRef={chartRef}
+          isOpen
+          isNonModal
+          offset={6}
+          placement="top start"
+          shouldCloseOnInteractOutside={element =>
+            !(
+              chartRef.current?.contains(element) &&
+              element.closest('.recharts-bar-rectangle')
+            )
+          }
+          onOpenChange={open => {
+            if (!open) setSelectedMonthId(undefined);
+          }}
+          style={{ width: 'min(340px, calc(100vw - 24px))', overflowY: 'auto' }}
+        >
+          <Dialog>
+            <View style={{ padding: 12, gap: 8 }}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <Heading slot="title" style={{ margin: 0, fontSize: 14 }}>
+                  {t('Spending breakdown: {{month}}', {
+                    month: selectedMonth.label,
+                  })}
+                </Heading>
+                <Button
+                  size="small"
+                  onPress={() => setSelectedMonthId(undefined)}
+                >
+                  <Trans>Close</Trans>
+                </Button>
+              </View>
+              <MonthAmounts categories={categories} index={selectedIndex} />
+            </View>
+          </Dialog>
+        </Popover>
+      )}
     </>
+  );
+}
+
+function MonthAmounts({
+  categories,
+  index,
+}: {
+  categories: SpendingCategory[];
+  index: number;
+}) {
+  const total = categories.reduce(
+    (sum, category) => sum + category.amounts[index],
+    0,
+  );
+  const rowStyle = {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr) auto',
+    alignItems: 'baseline',
+    gap: 8,
+    padding: '3px 0',
+  };
+  return (
+    <dl style={{ margin: 0 }}>
+      {categories
+        .filter(category => category.amounts[index] !== 0)
+        .map(category => (
+          <View key={category.id} style={rowStyle}>
+            <dt style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+              <span
+                aria-hidden
+                style={{
+                  width: 8,
+                  height: 8,
+                  flexShrink: 0,
+                  borderRadius: 2,
+                  backgroundColor: category.color,
+                }}
+              />
+              <span style={{ overflowWrap: 'anywhere' }}>{category.name}</span>
+            </dt>
+            <dd style={{ margin: 0, textAlign: 'right' }}>
+              <ExactAmount amount={category.amounts[index]} />
+            </dd>
+          </View>
+        ))}
+      <View style={{ ...rowStyle, fontWeight: 600 }}>
+        <dt>
+          <Trans>Net total</Trans>
+        </dt>
+        <dd style={{ margin: 0, textAlign: 'right' }}>
+          <ExactAmount amount={total} />
+        </dd>
+      </View>
+    </dl>
   );
 }
 
