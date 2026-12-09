@@ -1,4 +1,4 @@
-import { Trans } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 
 import { View } from '@actual-app/components/view';
 import type { DataEntity } from '@actual-app/core/types/models';
@@ -44,7 +44,11 @@ export function NetSpendingPie({
 }: {
   categories: SpendingCategory[];
 }) {
-  const positiveCategories = categories.filter(
+  const { t } = useTranslation();
+  const rankedCategories = [...categories].sort(
+    (first, second) => second.amounts[0] - first.amounts[0],
+  );
+  const positiveCategories = rankedCategories.filter(
     category => category.amounts[0] > 0,
   );
   const hasNetCredits = categories.some(category => category.amounts[0] < 0);
@@ -62,56 +66,70 @@ export function NetSpendingPie({
   };
 
   return (
-    <>
-      {positiveCategories.length > 0 ? (
-        <DonutGraph
-          style={{ height: 190 }}
-          data={data}
-          filters={[]}
-          groupBy="Category"
-          balanceTypeOp="totalTotals"
-          viewLabels={false}
-          showTooltip={false}
-          solidPie
-        />
-      ) : hasNetCredits ? (
-        <span>
-          <Trans>No positive net spending to chart.</Trans>
-        </span>
-      ) : null}
-      <CategoryLegend categories={positiveCategories} />
-      {hasNetCredits && (
-        <span>
-          <Trans>
-            Categories with net refunds are listed in Exact amounts, not shown
-            as slices.
-          </Trans>
-        </span>
-      )}
-      <details>
-        <summary>
-          <Trans>Exact amounts</Trans>
-        </summary>
-        <dl style={{ margin: '4px 0' }}>
-          {categories.map(category => (
+    <View
+      style={{
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        alignItems: 'flex-start',
+        flexShrink: 0,
+        gap: 16,
+      }}
+    >
+      <View style={{ flex: '1 1 190px', minWidth: 0, gap: 8 }}>
+        <dl aria-label={t('Exact amounts')} style={{ margin: 0 }}>
+          {rankedCategories.map(category => (
             <View
               key={category.id}
               style={{
-                flexDirection: 'row',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 4,
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
+                alignItems: 'baseline',
+                gap: 8,
+                padding: '3px 0',
               }}
             >
-              <dt>{category.name}</dt>
-              <dd style={{ margin: 0 }}>
+              <dt style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                <span
+                  aria-hidden
+                  style={{
+                    width: 8,
+                    height: 8,
+                    flexShrink: 0,
+                    borderRadius: 2,
+                    backgroundColor: category.color,
+                  }}
+                />
+                <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                  {category.name}
+                </span>
+              </dt>
+              <dd style={{ margin: 0, textAlign: 'right' }}>
                 <ExactAmount amount={category.amounts[0]} />
               </dd>
             </View>
           ))}
         </dl>
-      </details>
-    </>
+        {hasNetCredits && (
+          <span>
+            <Trans>Net refunds are listed but not shown as pie slices.</Trans>
+          </span>
+        )}
+      </View>
+      {positiveCategories.length > 0 && (
+        <View style={{ flex: '1 1 190px', minWidth: 0 }}>
+          <DonutGraph
+            style={{ height: 190 }}
+            data={data}
+            filters={[]}
+            groupBy="Category"
+            balanceTypeOp="totalTotals"
+            viewLabels={false}
+            showTooltip={false}
+            solidPie
+          />
+        </View>
+      )}
+    </View>
   );
 }
 

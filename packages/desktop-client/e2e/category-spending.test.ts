@@ -32,6 +32,7 @@ test('adds independent spending views to the dashboard and saves their filters',
   for (const entry of [
     { date: '11/03/2016', debit: '100.00', category: 'Food' },
     { date: '11/05/2016', credit: '25.00', category: 'Food' },
+    { date: '11/06/2016', debit: '60.00', category: 'General' },
     { date: '12/09/2016', credit: '10.00', category: 'Food' },
     { date: '11/14/2016', debit: '200.00', payee: 'Uncategorized Shop' },
   ]) {
@@ -47,9 +48,6 @@ test('adds independent spending views to the dashboard and saves their filters',
   ]);
   const reports = await navigation.goToReportsPage();
   await reports.waitToLoad();
-  if (process.env.FIN121_CAPTURE_BASELINE) {
-    await page.screenshot({ path: testInfo.outputPath('before.png') });
-  }
 
   const breakdownName = 'Monthly Spending Breakdown';
   const trendsName = 'Category Spending Trends';
@@ -64,14 +62,37 @@ test('adds independent spending views to the dashboard and saves their filters',
   const breakdown = page.getByRole('region', { name: breakdownName });
   const trends = page.getByRole('region', { name: trendsName });
   await expect(trends.getByText(/month to date/i)).toBeVisible();
-  await chooseCategories(page, breakdown, ['Food', 'General']);
+  await chooseCategories(page, breakdown, ['Food', 'General', 'Savings']);
   await chooseCategories(page, trends, ['Food', 'General']);
   await chooseMonth(breakdown.getByLabel('Month', { exact: true }), '2016-11');
   await expect(breakdown.locator('.recharts-pie-sector')).toHaveCount(2);
+  if (process.env.FIN122_CAPTURE_BASELINE) {
+    await breakdown.screenshot({ path: testInfo.outputPath('before.png') });
+  }
+  await expect(breakdown.getByText('75.00', { exact: true })).toBeVisible({
+    timeout: 2500,
+  });
+  const amounts = breakdown.getByLabel('Exact amounts');
+  await expect(amounts.locator('dt')).toHaveText([
+    'General',
+    'Food',
+    'Savings',
+  ]);
+  await expect(amounts.locator('dd')).toHaveText(['98.00', '75.00', '0.00']);
+  const pie = breakdown.locator('.recharts-wrapper');
+  const listBox = await amounts.boundingBox();
+  const pieBox = await pie.boundingBox();
+  expect(listBox?.x ?? Infinity).toBeLessThan(pieBox?.x ?? -Infinity);
   const sliceColors = await breakdown
     .locator('.recharts-pie-sector path')
-    .evaluateAll(slices => slices.map(slice => slice.getAttribute('fill')));
+    .evaluateAll(slices => slices.map(slice => getComputedStyle(slice).fill));
   expect(new Set(sliceColors).size).toBe(2);
+  const swatchColors = await amounts
+    .locator('dt [aria-hidden]')
+    .evaluateAll(swatches =>
+      swatches.map(swatch => getComputedStyle(swatch).backgroundColor),
+    );
+  expect(sliceColors).toEqual(swatchColors.slice(0, 2));
   await expect(trends.locator('.recharts-wrapper')).toHaveCount(1);
   await expect(trends.locator('.recharts-bar')).toHaveCount(2);
   await chooseMonth(trends.getByLabel('From month'), '2016-11');
@@ -81,8 +102,6 @@ test('adds independent spending views to the dashboard and saves their filters',
   await expect(trends.locator('tbody tr')).toHaveCount(2);
   await trends.getByText('Exact amounts', { exact: true }).click();
 
-  await breakdown.getByText('Exact amounts', { exact: true }).click();
-  await expect(breakdown.getByText('75.00', { exact: true })).toBeVisible();
   const breakdownMonth = breakdown.getByLabel('Month', { exact: true });
   await chooseMonth(breakdownMonth, '');
   await expect(breakdownMonth).toHaveValue('2016-11', { timeout: 2500 });
@@ -93,14 +112,35 @@ test('adds independent spending views to the dashboard and saves their filters',
   const december = trends.getByRole('row', { name: /Dec 16/ });
   await expect(december.getByText('-10.00', { exact: true })).toBeVisible();
   const november = trends.getByRole('row', { name: /Nov 16/ });
-  await expect(november.getByText('38.00', { exact: true })).toBeVisible();
+  await expect(november.getByText('98.00', { exact: true })).toBeVisible();
   const stackColors = await trends
     .locator('.recharts-bar-rectangle path')
     .evaluateAll(segments =>
       segments.map(segment => segment.getAttribute('fill')),
     );
   expect(new Set(stackColors).size).toBe(2);
-  await page.screenshot({ path: testInfo.outputPath('after.png') });
+  await breakdown.screenshot({ path: testInfo.outputPath('after.png') });
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect
+    .poll(async () => {
+      const narrowList = await amounts.boundingBox();
+      const narrowPie = await pie.boundingBox();
+      return (
+        narrowList !== null &&
+        narrowPie !== null &&
+        narrowPie.y >= narrowList.y + narrowList.height
+      );
+    })
+    .toBe(true);
+  await breakdown.screenshot({ path: testInfo.outputPath('narrow.png') });
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await chooseMonth(breakdownMonth, '2016-12');
+  await expect(amounts.locator('dd')).toHaveText(['0.00', '0.00', '-10.00']);
+  await expect(breakdown.locator('.recharts-pie-sector')).toHaveCount(0);
+  await chooseMonth(breakdownMonth, '2016-11');
+  await expect(amounts.locator('dd')).toHaveText(['98.00', '75.00', '0.00']);
 
   await chooseCategories(page, breakdown, []);
   await expect(
