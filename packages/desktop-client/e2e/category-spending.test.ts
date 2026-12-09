@@ -4,6 +4,8 @@ import { expect, test } from './fixtures';
 import { ConfigurationPage } from './page-models/configuration-page';
 import { Navigation } from './page-models/navigation';
 
+test.use({ hasTouch: true });
+
 async function chooseCategories(page: Page, widget: Locator, names: string[]) {
   await widget.getByRole('button', { name: 'Choose categories' }).click();
   const categories = page.getByRole('dialog', { name: 'Choose categories' });
@@ -135,6 +137,8 @@ test('adds independent spending views to the dashboard and saves their filters',
   }
   await firstSegment.click();
   await expect(popup).toBeVisible({ timeout: 3000 });
+  // Leave the dialog idle past its delayed focus adjustment.
+  await page.waitForTimeout(800);
   await expect(popup).toHaveAccessibleName('Spending breakdown: Nov 16');
   await expect(popup.locator('dt')).toHaveCount(8);
   for (const amount of [
@@ -157,6 +161,17 @@ test('adds independent spending views to the dashboard and saves their filters',
   await expect(popup).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('after.png') });
 
+  await page.setViewportSize({ width: 1280, height: 510 });
+  await firstSegment.click();
+  const categoryAmounts = popup.getByRole('region', {
+    name: 'Category amounts',
+  });
+  await categoryAmounts.hover();
+  await page.mouse.wheel(0, 200);
+  await expect
+    .poll(() => categoryAmounts.evaluate(el => el.scrollTop))
+    .toBeGreaterThan(0);
+  await expect(popup).toBeVisible();
   const decemberBar = trends.getByRole('button', {
     name: 'View Dec 16 spending breakdown',
   });
@@ -164,8 +179,10 @@ test('adds independent spending views to the dashboard and saves their filters',
   await expect(popup).toHaveAccessibleName('Spending breakdown: Dec 16');
   await expect(popup.locator('dt')).toHaveText(['Food', 'Net total']);
   await expect(popup.locator('dd')).toHaveText(['-10.00', '-10.00']);
+  await expect.poll(() => categoryAmounts.evaluate(el => el.scrollTop)).toBe(0);
   await page.keyboard.press('Escape');
   await expect(popup).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   const novemberBar = trends.getByRole('button', {
     name: 'View Nov 16 spending breakdown',
@@ -218,7 +235,7 @@ test('adds independent spending views to the dashboard and saves their filters',
     })
     .toBe(true);
   await breakdown.screenshot({ path: testInfo.outputPath('narrow.png') });
-  await novemberBar.click();
+  await novemberBar.tap();
   await expect(popup).toBeVisible();
   const narrowPopup = await popup.boundingBox();
   expect(narrowPopup?.x).toBeGreaterThanOrEqual(0);

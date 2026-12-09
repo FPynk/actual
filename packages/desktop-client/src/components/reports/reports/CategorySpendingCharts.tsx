@@ -224,12 +224,21 @@ export function NetSpendingTrends({
                 </Heading>
                 <Button
                   size="small"
+                  autoFocus
                   onPress={() => setSelectedMonthId(undefined)}
                 >
                   <Trans>Close</Trans>
                 </Button>
               </View>
-              <MonthAmounts categories={categories} index={selectedIndex} />
+              <section
+                key={selectedMonth.id}
+                aria-label={t('Category amounts')}
+                // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Make overflow scrollable by keyboard.
+                tabIndex={0}
+                style={{ maxHeight: 'min(260px, 30vh)', overflowY: 'auto' }}
+              >
+                <MonthAmounts categories={categories} index={selectedIndex} />
+              </section>
             </View>
           </Dialog>
         </Popover>
