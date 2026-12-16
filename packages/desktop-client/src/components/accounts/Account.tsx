@@ -1996,7 +1996,7 @@ class AccountInternal extends PureComponent<
             registerDispatch={dispatch => (this.dispatchSelected = dispatch)}
             selectAllFilter={selectAllFilter}
           >
-            {this.props.location.state?.amazonReview ? (
+            {this.props.location.state?.amazonReview && !this.state.isAdding ? (
               <AmazonReviewPage
                 accountName={accountName}
                 query={this.paged?.query}

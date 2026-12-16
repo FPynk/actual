@@ -63,8 +63,18 @@ test.describe('Accounts', () => {
     accountPage = await navigation.goToAccountPage('Bank of America');
     await accountPage.waitFor();
     const open = page.getByRole('button', { name: 'Amazon Review' });
-    await accountPage.addNewTransactionButton.click();
+    await open.click();
+    await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await accountPage.enterSingleTransaction({
+      payee: 'Pending draft',
+      debit: '12.34',
+    });
     await expect(open).toBeDisabled();
+    await page.goForward({ waitUntil: 'commit' });
+    await expect(accountPage.getEnteredTransaction().payee).toContainText(
+      'Pending draft',
+    );
+    await page.goBack({ waitUntil: 'commit' });
     await accountPage.cancelTransactionButton.click();
     await accountPage.createSplitTransaction([
       { debit: '123.47', payee: 'Synthetic Split' },
