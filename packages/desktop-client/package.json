@@ -158,7 +158,9 @@
     "typecheck": "tsgo -b && tsc-strict"
   },
   "dependencies": {
-    "@paddleocr/paddleocr-js": "0.4.2"
+    "@paddleocr/paddleocr-js": "0.4.2",
+    "@zip.js/zip.js": "^2.25.1",
+    "csv-parse": "7.0.3"
   },
   "devDependencies": {
     "@actual-app/components": "workspace:*",

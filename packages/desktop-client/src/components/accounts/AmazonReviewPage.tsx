@@ -3,13 +3,14 @@ import { Trans, useTranslation } from 'react-i18next';
 
 import { Button } from '@actual-app/components/button';
 import { styles } from '@actual-app/components/styles';
-import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import type { Query } from '@actual-app/core/shared/query';
 
 import { useNavigate } from '#hooks/useNavigate';
 import { useSelectedItems } from '#hooks/useSelected';
 import { aqlQuery } from '#queries/aqlQuery';
+
+import { AmazonExportUpload } from './AmazonExportUpload';
 
 export function AmazonReviewPage({
   accountName,
@@ -72,17 +73,7 @@ export function AmazonReviewPage({
                     accountName,
                   })}
         </output>
-        {/* TODO(FIN-133): Delete this placeholder when ZIP intake is connected. */}
-        <View
-          style={{
-            border: '1px dashed ' + theme.tableBorder,
-            borderRadius: 8,
-            padding: 28,
-            width: '100%',
-          }}
-        >
-          <Trans>Amazon ZIP upload and matching are not available yet.</Trans>
-        </View>
+        <AmazonExportUpload />
       </View>
     </View>
   );
