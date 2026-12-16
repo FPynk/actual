@@ -26,6 +26,39 @@ test.describe('Accounts', () => {
     await page?.close();
   });
 
+  test('Amazon Review preserves checked rows and never broadens an empty search', async () => {
+    accountPage = await navigation.goToAccountPage('All accounts');
+    await accountPage.waitFor();
+    const open = page.getByRole('button', { name: 'Amazon Review' });
+    const back = page.getByRole('button', { name: 'Back to Accounts' });
+    await accountPage.selectNthTransaction(0);
+    await accountPage.selectNthTransaction(1);
+    await open.click();
+    await expect(
+      page.getByRole('heading', { name: 'Amazon Review' }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('All Accounts · Selected transactions: 2'),
+    ).toBeVisible();
+    await back.click();
+    await expect(accountPage.selectButton).toHaveText('2 transactions');
+
+    accountPage = await navigation.goToAccountPage('Roth IRA');
+    await accountPage.waitFor();
+    const search = page.getByPlaceholder('Search', { exact: true });
+    await search.fill('nonexistent-fin126');
+    await expect(
+      page.getByText('No transactions', { exact: true }),
+    ).toBeVisible();
+    await open.click();
+    await expect(
+      page.getByText('Roth IRA · Transactions in scope: 0'),
+    ).toBeVisible();
+    await back.click();
+    await expect(search).toHaveValue('nonexistent-fin126');
+    await expect(accountPage.accountName).toHaveText('Roth IRA');
+  });
+
   test('creates a new account and views the initial balance transaction', async () => {
     accountPage = await navigation.createAccount({
       name: 'New Account',
