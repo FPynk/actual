@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { Dialog, DialogTrigger } from 'react-aria-components';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { Trans, useTranslation } from 'react-i18next';
+import { useLocation } from 'react-router';
 
 import { Button } from '@actual-app/components/button';
 import { AnimatedLoading } from '@actual-app/components/icons/AnimatedLoading';
@@ -47,6 +48,7 @@ import { useDateFormat } from '#hooks/useDateFormat';
 import { useFeatureFlag } from '#hooks/useFeatureFlag';
 import { useLocale } from '#hooks/useLocale';
 import { useLocalPref } from '#hooks/useLocalPref';
+import { useNavigate } from '#hooks/useNavigate';
 import { useSelectedItems } from '#hooks/useSelected';
 import { useSplitsExpanded } from '#hooks/useSplitsExpanded';
 import { useSyncedPref } from '#hooks/useSyncedPref';
@@ -84,6 +86,7 @@ type AccountHeaderProps = {
   filterConditionsOp: 'and' | 'or';
   onSearch: (newSearch: string) => void;
   onAddTransaction: () => void;
+  canOpenAmazonReview: boolean;
   onShowTransactions: ComponentProps<
     typeof SelectedTransactionsButton
   >['onShow'];
@@ -160,6 +163,7 @@ export function AccountHeader({
   filterConditionsOp,
   onSearch,
   onAddTransaction,
+  canOpenAmazonReview,
   onShowTransactions,
   onDoneReconciling,
   onExitReconciling,
@@ -196,6 +200,8 @@ export function AccountHeader({
 
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const selectedTransactionIds = useSelectedItems();
+  const location = useLocation();
+  const navigate = useNavigate();
   const searchInput = useRef<HTMLInputElement>(null);
   const reconcileRef = useRef(null);
   const splitsExpanded = useSplitsExpanded();
@@ -395,6 +401,18 @@ export function AccountHeader({
             onPress={() => onAutoCategorize([...selectedTransactionIds])}
           >
             <Trans>Auto-categorize</Trans>
+          </Button>
+          <Button
+            variant="bare"
+            isDisabled={!canOpenAmazonReview}
+            onPress={() =>
+              navigate(location.pathname + location.search, {
+                replace: false,
+                state: { ...location.state, amazonReview: true },
+              })
+            }
+          >
+            <Trans>Amazon Review</Trans>
           </Button>
           <View style={{ flex: 1 }} />
 
