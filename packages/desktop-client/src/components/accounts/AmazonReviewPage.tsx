@@ -31,9 +31,9 @@ export function AmazonReviewPage({
     const scope = showReconciled
       ? query
       : query.filter({ reconciled: { $eq: false } });
-    void aqlQuery(scope.calculate({ $count: '*' })).then(
+    void aqlQuery(scope.select('id')).then(
       ({ data }) => {
-        if (active) setTotal(data);
+        if (active) setTotal(data.length);
       },
       () => {
         if (active) setTotal('error');

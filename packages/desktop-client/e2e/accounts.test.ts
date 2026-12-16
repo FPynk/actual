@@ -59,6 +59,27 @@ test.describe('Accounts', () => {
     await expect(accountPage.accountName).toHaveText('Roth IRA');
   });
 
+  test('Amazon Review protects new drafts and counts a split purchase once', async () => {
+    accountPage = await navigation.goToAccountPage('Bank of America');
+    await accountPage.waitFor();
+    const open = page.getByRole('button', { name: 'Amazon Review' });
+    await accountPage.addNewTransactionButton.click();
+    await expect(open).toBeDisabled();
+    await accountPage.cancelTransactionButton.click();
+    await accountPage.createSplitTransaction([
+      { debit: '123.47', payee: 'Synthetic Split' },
+      { debit: '100.00', category: 'General' },
+      { debit: '23.47', category: 'Bills' },
+    ]);
+    await page.getByPlaceholder('Search', { exact: true }).fill('123.47');
+    await open.click();
+    await expect(
+      page.getByText('Bank of America · Transactions in scope: 1', {
+        exact: true,
+      }),
+    ).toBeVisible();
+  });
+
   test('creates a new account and views the initial balance transaction', async () => {
     accountPage = await navigation.createAccount({
       name: 'New Account',

@@ -2032,6 +2032,9 @@ class AccountInternal extends PureComponent<
                   onShowTransactions={this.onShowTransactions}
                   onMenuSelect={this.onMenuSelect}
                   onAddTransaction={this.onAddTransaction}
+                  canOpenAmazonReview={
+                    !this.state.isAdding && !!this.paged?.isRunning
+                  }
                   onToggleExtraBalances={this.onToggleExtraBalances}
                   onSaveName={this.onSaveName}
                   saveNameError={this.state.nameError}

@@ -86,6 +86,7 @@ type AccountHeaderProps = {
   filterConditionsOp: 'and' | 'or';
   onSearch: (newSearch: string) => void;
   onAddTransaction: () => void;
+  canOpenAmazonReview: boolean;
   onShowTransactions: ComponentProps<
     typeof SelectedTransactionsButton
   >['onShow'];
@@ -162,6 +163,7 @@ export function AccountHeader({
   filterConditionsOp,
   onSearch,
   onAddTransaction,
+  canOpenAmazonReview,
   onShowTransactions,
   onDoneReconciling,
   onExitReconciling,
@@ -402,6 +404,7 @@ export function AccountHeader({
           </Button>
           <Button
             variant="bare"
+            isDisabled={!canOpenAmazonReview}
             onPress={() =>
               navigate(location.pathname + location.search, {
                 replace: false,
