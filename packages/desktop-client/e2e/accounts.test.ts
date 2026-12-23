@@ -1,6 +1,7 @@
 import { join } from 'path';
 
 import type { Locator, Page } from '@playwright/test';
+import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 
 import { expect, test } from './fixtures';
 import type { AccountPage } from './page-models/account-page';
@@ -88,6 +89,89 @@ test.describe('Accounts', () => {
         exact: true,
       }),
     ).toBeVisible();
+  });
+
+  test('Amazon Review reads a local ZIP and lets the user remove or retry it', async () => {
+    accountPage = await navigation.goToAccountPage('All accounts');
+    await accountPage.waitFor();
+    await page.getByRole('button', { name: 'Amazon Review' }).click();
+    const input = page.getByLabel('Amazon export ZIP');
+    await page.screenshot({
+      path: test.info().outputPath('amazon-zip-chooser.png'),
+    });
+    await input.setInputFiles({
+      name: 'bad.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from('not a ZIP'),
+    });
+    await expect(page.getByRole('alert')).toContainText(
+      'Could not read this ZIP',
+    );
+
+    const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+    await writer.add(
+      'Your Amazon Orders/Order History.csv',
+      new TextReader(
+        [
+          'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity',
+          'synthetic-1,USD,Synthetic purchase,13.50,2026-11-30,2026-12-01,Closed,1',
+        ].join('\n'),
+      ),
+    );
+    const zip = await writer.close();
+    const fileChooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Choose Amazon ZIP' }).click();
+    await (
+      await fileChooser
+    ).setFiles({
+      name: 'synthetic-amazon-export.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await zip.arrayBuffer()),
+    });
+    await expect(page.getByText('Amazon export ready')).toBeVisible();
+    await expect(
+      page.getByText('Order History.csv: Orders found: 1 · Item rows: 1'),
+    ).toBeVisible();
+    await expect(
+      page.getByText('No refund details found. Purchases only.'),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        'Matching is not available yet. No transactions were changed.',
+      ),
+    ).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath('amazon-zip-ready.png'),
+    });
+    await page.getByRole('button', { name: 'Remove ZIP' }).click();
+    await expect(page.getByText('Amazon export ready')).toHaveCount(0);
+
+    const droppedZip = await page.evaluateHandle(
+      bytes => {
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File([new Uint8Array(bytes)], 'dropped.zip', {
+            type: 'application/zip',
+          }),
+        );
+        return transfer;
+      },
+      Array.from(new Uint8Array(await zip.arrayBuffer())),
+    );
+    await page
+      .getByText('Or drop one original Amazon export ZIP here.', {
+        exact: false,
+      })
+      .dispatchEvent('drop', {
+        dataTransfer: droppedZip,
+      });
+    await droppedZip.dispose();
+    await expect(page.getByText('dropped.zip')).toBeVisible();
+    await expect(page.getByText('Amazon export ready')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await expect(accountPage.accountName).toHaveText('All Accounts');
+    await page.getByRole('button', { name: 'Amazon Review' }).click();
+    await expect(page.getByText('Amazon export ready')).toHaveCount(0);
   });
 
   test('creates a new account and views the initial balance transaction', async () => {
