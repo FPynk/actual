@@ -1,0 +1,221 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  buildAmazonNotesIndex,
+  findAmazonPurchaseConflicts,
+  formatAmazonNoteBlock,
+  parseAmazonNotes,
+  planAmazonNoteUpdate,
+} from './amazon-notes';
+import type { AmazonNoteDetails } from './amazon-notes';
+
+const purchase = {
+  kind: 'purchase',
+  orderId: '112-0000000-0000001',
+  items: [
+    { productName: 'Water pitcher (full original name)', lineTotal: '$30.86' },
+  ],
+} satisfies AmazonNoteDetails;
+const orderBlock = [
+  '[Amazon Order: 112-0000000-0000001]',
+  '- Water pitcher (full original name) ($30.86)',
+  '[/Amazon]',
+].join('\n');
+const firstRefund = {
+  kind: 'refund',
+  orderId: purchase.orderId,
+  refundAmount: '$9.27',
+  originalItems: [
+    'Water pitcher (full original name)',
+    'Stainless steel spatulas',
+  ],
+} satisfies AmazonNoteDetails;
+const firstRefundBlock = [
+  '[Amazon Refund: 112-0000000-0000001]',
+  'Refund amount: $9.27',
+  'Original order items:',
+  '- Water pitcher (full original name)',
+  '- Stainless steel spatulas',
+  '[/Amazon]',
+].join('\n');
+
+describe('Amazon note blocks', () => {
+  it('formats and recognizes purchases with full names and line totals', () => {
+    expect(formatAmazonNoteBlock(purchase)).toBe(orderBlock);
+    expect(parseAmazonNotes(orderBlock)).toEqual({
+      status: 'attached',
+      block: {
+        kind: 'purchase',
+        orderId: purchase.orderId,
+        start: 0,
+        end: orderBlock.length,
+        text: orderBlock,
+      },
+    });
+  });
+
+  it('labels refund amounts and the original order items separately', () => {
+    expect(formatAmazonNoteBlock(firstRefund)).toBe(firstRefundBlock);
+    expect(parseAmazonNotes(firstRefundBlock)).toMatchObject({
+      status: 'attached',
+      block: { kind: 'refund', orderId: purchase.orderId },
+    });
+  });
+
+  it('appends after a blank line without trimming personal text', () => {
+    expect(planAmazonNoteUpdate('  Shopping  \r\n', purchase)).toEqual({
+      status: 'append',
+      notes: '  Shopping  \r\n\r\n' + orderBlock.replaceAll('\n', '\r\n'),
+    });
+    expect(planAmazonNoteUpdate('Shopping\n\n', purchase)).toEqual({
+      status: 'append',
+      notes: 'Shopping\n\n' + orderBlock,
+    });
+    expect(planAmazonNoteUpdate(null, purchase)).toEqual({
+      status: 'append',
+      notes: orderBlock,
+    });
+  });
+
+  it('replaces only the markers and block between them', () => {
+    const before = ' 🛍 Shopping\r\n\n';
+    const after = '\r\n  keep this\n \t';
+    expect(
+      planAmazonNoteUpdate(before + orderBlock + after, firstRefund),
+    ).toEqual({
+      status: 'replace',
+      notes: before + firstRefundBlock + after,
+    });
+  });
+
+  it('keeps the original note when reimported details are identical', () => {
+    const notes = 'Shopping\r\n\r\n' + orderBlock.replaceAll('\n', '\r\n');
+    expect(planAmazonNoteUpdate(notes, purchase)).toEqual({
+      status: 'identical',
+      notes,
+    });
+  });
+
+  it.each([
+    ['[Amazon Order: 112-0000000-0000001]\n- Broken', 'malformed'],
+    ['[Amazon Order: 112-0000000-0000001\n[/Amazon]', 'malformed'],
+    ['[Amazon Order: 112-0000000-0000001]\n[/Amazon', 'malformed'],
+    ['[/Amazon]', 'malformed'],
+    [orderBlock + '\n' + firstRefundBlock, 'ambiguous'],
+    ['[Amazon Order: bad]\n' + firstRefundBlock, 'ambiguous'],
+    [orderBlock + '\n[/Amazon]', 'ambiguous'],
+  ])('blocks updates when marker bounds are unsafe (%s)', (notes, status) => {
+    expect(planAmazonNoteUpdate(notes, purchase)).toEqual({ status });
+  });
+
+  it('does not treat prose about Amazon as an attachment', () => {
+    expect(
+      parseAmazonNotes('Amazon order notes\nSee [Amazon Order: ID] examples.'),
+    ).toEqual({
+      status: 'none',
+    });
+  });
+
+  it('keeps marker-like text in a multiline name inside the product line', () => {
+    const notes = formatAmazonNoteBlock({
+      ...purchase,
+      items: [{ productName: 'Water pitcher\n[/Amazon]', lineTotal: '$30.86' }],
+    });
+    expect(notes).toBe(
+      '[Amazon Order: 112-0000000-0000001]\n- Water pitcher\n  > [/Amazon] ($30.86)\n[/Amazon]',
+    );
+    expect(parseAmazonNotes(notes)).toMatchObject({ status: 'attached' });
+  });
+
+  it('refuses to format a malformed identifier', () => {
+    expect(
+      planAmazonNoteUpdate('Shopping', {
+        ...purchase,
+        orderId: 'bad]\n[/Amazon]',
+      }),
+    ).toEqual({
+      status: 'invalid-details',
+    });
+  });
+});
+
+describe('Amazon purchase ownership', () => {
+  it('detects existing purchases on other accounts and permits comparison on the owning transaction', () => {
+    const index = buildAmazonNotesIndex([
+      { id: 'card-a', notes: orderBlock },
+      { id: 'card-b' },
+    ]);
+    expect(index.purchaseOwners.get(purchase.orderId)).toEqual(
+      new Set(['card-a']),
+    );
+    expect(index.attachedTransactionIds).toEqual(new Set(['card-a']));
+    expect(
+      findAmazonPurchaseConflicts(index, [
+        { ...purchase, transactionId: 'card-a' },
+      ]),
+    ).toEqual(new Set());
+    expect(
+      findAmazonPurchaseConflicts(index, [
+        { ...purchase, transactionId: 'card-b' },
+      ]),
+    ).toEqual(new Set(['card-b']));
+  });
+
+  it('does not treat refunds for the same order as duplicate purchases', () => {
+    const index = buildAmazonNotesIndex([
+      { id: 'card-a', notes: orderBlock },
+      { id: 'refund-a', notes: firstRefundBlock },
+      { id: 'refund-b', notes: firstRefundBlock.replace('$9.27', '$12.98') },
+    ]);
+    expect(index.attachedTransactionIds).toEqual(
+      new Set(['card-a', 'refund-a', 'refund-b']),
+    );
+    expect(index.purchaseOwners.get(purchase.orderId)).toEqual(
+      new Set(['card-a']),
+    );
+    expect(
+      findAmazonPurchaseConflicts(index, [
+        { ...firstRefund, transactionId: 'refund-a' },
+        { ...firstRefund, transactionId: 'refund-b' },
+      ]),
+    ).toEqual(new Set());
+  });
+
+  it('blocks duplicate purchases in a confirmation batch', () => {
+    const index = buildAmazonNotesIndex([]);
+    expect(
+      findAmazonPurchaseConflicts(index, [
+        { ...purchase, transactionId: 'card-a' },
+        { ...purchase, transactionId: 'card-b' },
+      ]),
+    ).toEqual(new Set(['card-a', 'card-b']));
+  });
+
+  it('blocks reuse from recognizable malformed or ambiguous purchase markers', () => {
+    const index = buildAmazonNotesIndex([
+      { id: 'card-a', notes: '[Amazon Order: 112-0000000-0000001' },
+      { id: 'card-b', notes: firstRefundBlock + '\n' + orderBlock },
+    ]);
+    expect(index.attachedTransactionIds).toEqual(new Set(['card-a', 'card-b']));
+    expect(index.purchaseOwners.get(purchase.orderId)).toEqual(
+      new Set(['card-a', 'card-b']),
+    );
+    expect(
+      findAmazonPurchaseConflicts(index, [
+        { ...purchase, transactionId: 'card-a' },
+      ]),
+    ).toEqual(new Set(['card-a']));
+  });
+
+  it('releases a purchase when a fresh lookup sees it was removed from Notes', () => {
+    const selection = [{ ...purchase, transactionId: 'card-b' }];
+    const before = buildAmazonNotesIndex([
+      { id: 'card-a', notes: 'Shopping\n\n' + orderBlock },
+    ]);
+    const after = buildAmazonNotesIndex([{ id: 'card-a', notes: 'Shopping' }]);
+    expect(findAmazonPurchaseConflicts(before, selection)).toEqual(
+      new Set(['card-b']),
+    );
+    expect(findAmazonPurchaseConflicts(after, selection)).toEqual(new Set());
+  });
+});

@@ -654,23 +654,21 @@ class AccountInternal extends PureComponent<
 
   onSearchDone = debounce(() => this.applySearch(), 150);
 
-  applySearch = () => {
-    if (this.state.search === '') {
-      this.updateQuery(
-        this.currentQuery,
-        this.state.filterConditions.length > 0,
-      );
-    } else {
-      this.updateQuery(
-        queries.transactionsSearch(
+  getSearchQuery = () =>
+    this.state.search === ''
+      ? this.currentQuery
+      : queries.transactionsSearch(
           this.currentQuery,
           this.state.search,
           this.props.dateFormat,
           this.props.currencySymbol,
-        ),
-        true,
-      );
-    }
+        );
+
+  applySearch = () => {
+    this.updateQuery(
+      this.getSearchQuery(),
+      this.state.search !== '' || this.state.filterConditions.length > 0,
+    );
   };
 
   onSync = async () => {
@@ -1998,8 +1996,9 @@ class AccountInternal extends PureComponent<
           >
             {this.props.location.state?.amazonReview && !this.state.isAdding ? (
               <AmazonReviewPage
+                accountId={accountId}
                 accountName={accountName}
-                query={this.paged?.query}
+                query={this.paged ? this.getSearchQuery() : undefined}
                 showReconciled={showReconciled}
               />
             ) : (

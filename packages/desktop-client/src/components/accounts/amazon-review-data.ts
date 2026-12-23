@@ -1,0 +1,103 @@
+import { q, Query } from '@actual-app/core/shared/query';
+
+import { aqlQuery } from '#queries/aqlQuery';
+
+import type { AmazonExport } from './amazon-export';
+import { matchAmazonTransactions } from './amazon-matcher';
+import { buildAmazonNotesIndex } from './amazon-notes';
+
+type RegisterRow = {
+  id: string;
+  date: string;
+  amount: number;
+  payeeName: string | null;
+  accountName: string | null;
+  starting_balance_flag?: boolean;
+  transfer_id?: string | null;
+  is_child?: boolean;
+};
+
+const fields = [
+  'id',
+  'date',
+  'amount',
+  'starting_balance_flag',
+  'transfer_id',
+  'is_child',
+  { payeeName: { $id: '$payee.name' } },
+  { accountName: { $id: '$account.name' } },
+];
+
+export function getAmazonRegisterScope(query: Query, showReconciled: boolean) {
+  const fullScope = new Query({
+    ...query.serialize(),
+    offset: null,
+    limit: null,
+  });
+  return showReconciled
+    ? fullScope
+    : fullScope.filter({ reconciled: { $eq: false } });
+}
+
+export async function findAmazonRegisterMatches({
+  scope,
+  selectedIds,
+  data,
+  currency,
+  signal,
+}: {
+  scope: Query;
+  selectedIds: readonly string[];
+  data: AmazonExport;
+  currency: string;
+  signal: AbortSignal;
+}) {
+  const register = scope.select(fields);
+  let rows: RegisterRow[] = [];
+  if (selectedIds.length === 0) {
+    const response = await aqlQuery(register);
+    rows = response.data;
+  } else {
+    for (let offset = 0; offset < selectedIds.length; offset += 400) {
+      signal.throwIfAborted();
+      const response = await aqlQuery(
+        register.filter({
+          id: { $oneof: selectedIds.slice(offset, offset + 400) },
+        }),
+      );
+      rows.push(...response.data);
+    }
+  }
+  signal.throwIfAborted();
+
+  const { data: existingNotes } = await aqlQuery(
+    q('transactions')
+      .options({ splits: 'all' })
+      .filter({
+        $or: [
+          { notes: { $like: '%[Amazon%' } },
+          { notes: { $like: '%[/Amazon%' } },
+        ],
+      })
+      .select(['id', 'notes']),
+  );
+  signal.throwIfAborted();
+
+  return matchAmazonTransactions(
+    rows
+      .filter(
+        row => !row.starting_balance_flag && !row.transfer_id && !row.is_child,
+      )
+      .map(row => ({
+        id: row.id,
+        date: row.date,
+        payee: row.payeeName ?? '',
+        account: row.accountName ?? '',
+        amount: row.amount,
+        currency,
+      })),
+    data,
+    buildAmazonNotesIndex(existingNotes),
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
+}

@@ -1,0 +1,239 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+import type { AmazonReviewRow } from './amazon-matcher';
+import { AmazonMatchReview } from './AmazonMatchReview';
+
+const kitchen = {
+  orderId: 'order-kitchen',
+  products: ['Kitchen spatulas with their full original product name'],
+  amount: 5311,
+  date: '2026-12-01',
+  kind: 'purchase',
+} as const;
+const charger = {
+  orderId: 'order-charger',
+  products: ['USB-C charging cable'],
+  amount: 1899,
+  date: '2026-11-30',
+  kind: 'purchase',
+} as const;
+
+const rows: AmazonReviewRow[] = [
+  {
+    id: 'kitchen',
+    date: '2026-12-01',
+    payee: 'Amazon Kitchen',
+    account: 'Visa',
+    amount: -5311,
+    currency: 'USD',
+    status: 'matched',
+    options: [kitchen],
+  },
+  {
+    id: 'charger',
+    date: '2026-11-30',
+    payee: 'Amazon Charger',
+    account: 'Visa',
+    amount: -1899,
+    currency: 'USD',
+    status: 'matched',
+    options: [charger],
+  },
+  {
+    id: 'conflict',
+    date: '2026-11-29',
+    payee: 'Amazon Conflict',
+    account: 'Visa',
+    amount: -1899,
+    currency: 'USD',
+    status: 'needs-review',
+    options: [
+      charger,
+      { ...charger, orderId: 'other-order', products: ['Travel adapter'] },
+    ],
+  },
+  {
+    id: 'unmatched',
+    date: '2026-11-28',
+    payee: 'Amazon Unmatched',
+    account: 'Visa',
+    amount: -900,
+    currency: 'USD',
+    status: 'unmatched',
+    options: [],
+  },
+  {
+    id: 'attached',
+    date: '2026-11-27',
+    payee: 'Amazon Attached',
+    account: 'Visa',
+    amount: -1899,
+    currency: 'USD',
+    status: 'previously-attached',
+    options: [],
+  },
+];
+
+test('retains deselections and counts hidden selected rows across search and tabs', async () => {
+  const user = userEvent.setup();
+  const onSelectionChange = vi.fn();
+  render(
+    <AmazonMatchReview rows={rows} onSelectionChange={onSelectionChange} />,
+  );
+
+  expect(screen.getByRole('button', { name: 'Matched 2' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+  expect(onSelectionChange).toHaveBeenLastCalledWith({
+    selectedIds: ['kitchen', 'charger'],
+    hiddenCount: 0,
+  });
+
+  const search = screen.getByRole('searchbox');
+  await user.type(search, 'spatulas');
+  expect(screen.getByRole('status')).toHaveTextContent('1 selected here');
+  expect(screen.getByRole('status')).toHaveTextContent('1 hidden by filters');
+  await user.click(screen.getByRole('checkbox'));
+  expect(onSelectionChange).toHaveBeenLastCalledWith({
+    selectedIds: ['charger'],
+    hiddenCount: 1,
+  });
+
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  expect(
+    screen.getByText('No transactions match your search.'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('1 hidden by filters');
+  await user.clear(search);
+  await user.click(screen.getByRole('button', { name: 'All 5' }));
+  expect(
+    screen.getByRole('checkbox', { name: /Amazon Kitchen/ }),
+  ).not.toBeChecked();
+  expect(
+    screen.getByRole('checkbox', { name: /Amazon Charger/ }),
+  ).toBeChecked();
+});
+
+test('never offers selection for conflicts, unmatched, or previously attached rows', async () => {
+  const user = userEvent.setup();
+  render(<AmazonMatchReview rows={rows} />);
+  await user.click(screen.getByRole('button', { name: 'All 5' }));
+
+  for (const payee of [
+    'Amazon Conflict',
+    'Amazon Unmatched',
+    'Amazon Attached',
+  ]) {
+    expect(
+      within(screen.getByRole('row', { name: new RegExp(payee) })).queryByRole(
+        'checkbox',
+      ),
+    ).not.toBeInTheDocument();
+  }
+  expect(
+    screen.getByRole('row', { name: /Amazon Attached/ }),
+  ).toHaveTextContent('Transaction notes already contain Amazon details.');
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  expect(screen.getByText('Travel adapter')).toBeInTheDocument();
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Attach selected (2)' }),
+  ).toBeDisabled();
+});
+
+test('counts 273 selections hidden by a search in a 285-match review', async () => {
+  const user = userEvent.setup();
+  const sample = rows[0];
+  render(
+    <AmazonMatchReview
+      rows={Array.from({ length: 285 }, (_, index) => ({
+        ...sample,
+        id: 'sample-' + index,
+        payee: index < 12 ? 'Amazon test kitchen' : 'Amazon test other',
+      }))}
+    />,
+  );
+
+  await user.type(screen.getByRole('searchbox'), 'test kitchen');
+  expect(screen.getAllByRole('checkbox')).toHaveLength(12);
+  await user.click(screen.getAllByRole('checkbox')[0]);
+  expect(screen.getByRole('status')).toHaveTextContent(
+    '284 selected · 11 selected here · 273 hidden by filters',
+  );
+});
+
+test('passes the entire selection only on an enabled attach press', async () => {
+  const user = userEvent.setup();
+  const onAttachSelected = vi.fn();
+  render(<AmazonMatchReview rows={rows} onAttachSelected={onAttachSelected} />);
+
+  await user.type(screen.getByRole('searchbox'), 'order-kitchen');
+  expect(onAttachSelected).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Attach selected (2)' }));
+  expect(onAttachSelected).toHaveBeenCalledExactlyOnceWith({
+    selectedIds: ['kitchen', 'charger'],
+    hiddenCount: 1,
+  });
+  await user.click(screen.getByRole('button', { name: 'Deselect all' }));
+  expect(
+    screen.getByRole('button', { name: 'Attach selected (0)' }),
+  ).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Select all' }));
+  expect(
+    screen.getByRole('button', { name: 'Attach selected (2)' }),
+  ).toBeEnabled();
+  expect(screen.getByRole('status')).toHaveTextContent('1 hidden by filters');
+  expect(onAttachSelected).toHaveBeenCalledTimes(1);
+});
+
+test('sorts dates without changing selected rows or expanded details', async () => {
+  const user = userEvent.setup();
+  render(<AmazonMatchReview rows={rows} />);
+  const dateHeader = screen.getByRole('columnheader', { name: /Date/ });
+  expect(dateHeader).toHaveAttribute('aria-sort', 'descending');
+  expect(screen.getAllByRole('row')[1]).toHaveTextContent('Amazon Kitchen');
+  await user.click(
+    within(screen.getAllByRole('row')[1]).getByRole('button', {
+      name: 'View order details',
+    }),
+  );
+  await user.click(within(dateHeader).getByRole('button'));
+  expect(dateHeader).toHaveAttribute('aria-sort', 'ascending');
+  expect(screen.getAllByRole('row')[1]).toHaveTextContent('Amazon Charger');
+  const kitchenRow = screen.getByRole('row', { name: /Amazon Kitchen/ });
+  expect(kitchenRow).toHaveTextContent(
+    'Kitchen spatulas with their full original product name',
+  );
+  expect(
+    within(kitchenRow).getByRole('button', { name: 'Hide details' }),
+  ).toBeInTheDocument();
+  expect(within(kitchenRow).getByRole('checkbox')).toBeChecked();
+});
+
+test('shows the full amount for a currency without fractional minor units', async () => {
+  const user = userEvent.setup();
+  render(
+    <AmazonMatchReview
+      rows={[
+        {
+          id: 'yen',
+          date: '2026-11-30',
+          payee: 'Amazon Japan',
+          account: 'Visa',
+          amount: -1899,
+          currency: 'JPY',
+          status: 'matched',
+          options: [charger],
+        },
+      ]}
+    />,
+  );
+  await user.type(screen.getByRole('searchbox'), '1899');
+  const yenRow = screen.getByRole('row', { name: /Amazon Japan/ });
+  expect(
+    within(yenRow).getByRole('cell', { name: /^-¥1,899$/ }),
+  ).toBeInTheDocument();
+});

@@ -128,23 +128,20 @@ test.describe('Accounts', () => {
       mimeType: 'application/zip',
       buffer: Buffer.from(await zip.arrayBuffer()),
     });
-    await expect(page.getByText('Amazon export ready')).toBeVisible();
-    await expect(
-      page.getByText('Order History.csv: Orders found: 1 · Item rows: 1'),
-    ).toBeVisible();
+    await expect(page.getByText(/1 positive order total/)).toBeVisible();
     await expect(
       page.getByText('No refund details found. Purchases only.'),
     ).toBeVisible();
     await expect(
-      page.getByText(
-        'Matching is not available yet. No transactions were changed.',
-      ),
+      page.getByRole('button', { name: 'Find matches' }),
     ).toBeVisible();
     await page.screenshot({
       path: test.info().outputPath('amazon-zip-ready.png'),
     });
     await page.getByRole('button', { name: 'Remove ZIP' }).click();
-    await expect(page.getByText('Amazon export ready')).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Find matches' }),
+    ).toHaveCount(0);
 
     const droppedZip = await page.evaluateHandle(
       bytes => {
@@ -167,11 +164,176 @@ test.describe('Accounts', () => {
       });
     await droppedZip.dispose();
     await expect(page.getByText('dropped.zip')).toBeVisible();
-    await expect(page.getByText('Amazon export ready')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Find matches' }),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
     await expect(accountPage.accountName).toHaveText('All Accounts');
     await page.getByRole('button', { name: 'Amazon Review' }).click();
-    await expect(page.getByText('Amazon export ready')).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Find matches' }),
+    ).toHaveCount(0);
+  });
+
+  test('Amazon Review finds a full order in checked or filtered scope without writing Notes', async () => {
+    await page.evaluate(async () => {
+      const { $send } = window;
+      const accounts = await $send('accounts-get');
+      const account = accounts.find(row => row.name === 'Bank of America');
+      if (!account) throw new Error('Missing demo account');
+      const payee = await $send('payee-create', { name: 'Amazon Mktpl*E2E' });
+      await $send('transactions-batch-update', {
+        added: [
+          {
+            id: crypto.randomUUID(),
+            account: account.id,
+            date: '2026-12-01',
+            payee,
+            amount: -5311,
+            notes: 'FIN133 fixture - keep my note',
+          },
+          {
+            id: crypto.randomUUID(),
+            account: account.id,
+            date: '2026-12-01',
+            payee,
+            amount: 500,
+            notes: 'FIN133 fixture - gift refund',
+          },
+        ],
+      });
+    });
+    accountPage = await navigation.goToAccountPage('Bank of America');
+    await accountPage.waitFor();
+
+    const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+    await writer.add(
+      'Your Amazon Orders/Order History.csv',
+      new TextReader(
+        [
+          'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity',
+          '112-1234567-1234567,USD,Synthetic kettle,30.86,2026-11-30,2026-12-01,Closed,1',
+          '112-1234567-1234567,USD,Synthetic kitchen tools,22.25,2026-11-30,2026-12-01,Closed,1',
+          '112-1234567-1234568,USD,Synthetic promotional item,0.00,2026-11-30,2026-12-01,Closed,1',
+        ].join('\n'),
+      ),
+    );
+    await writer.add(
+      'Your Returns & Refunds/Refund Details.csv',
+      new TextReader(
+        'Order ID,Currency,Refund Amount,Refund Date,Payment Status\n112-1234567-1234567,USD,5.00,2026-12-01,Completed',
+      ),
+    );
+    await writer.add(
+      'Additional Data/Your Orders.Returns.1/Your Orders.Returns.1.csv',
+      new TextReader(
+        'Order ID,Currency Code,Refund Amount,Refund Destination\n112-1234567-1234567,USD,5.00,ElectronicGiftCertificate',
+      ),
+    );
+    const zip = await writer.close();
+    const file = {
+      name: 'synthetic-amazon-export.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await zip.arrayBuffer()),
+    };
+
+    const open = page.getByRole('button', { name: 'Amazon Review' });
+    const find = page.getByRole('button', { name: 'Find matches' });
+    const results = page.getByRole('region', { name: 'Amazon match results' });
+    const back = page.getByRole('button', { name: 'Back to Accounts' });
+    const search = page.getByPlaceholder('Search', { exact: true });
+    async function upload() {
+      await open.click();
+      await page.getByLabel('Amazon export ZIP').setInputFiles(file);
+      await expect(find).toBeVisible();
+      const currency = page.getByLabel(
+        'Currency of the transactions in this budget',
+      );
+      if (await currency.isVisible()) await currency.selectOption('USD');
+      await expect(find).toBeEnabled();
+    }
+    await search.fill('FIN133 fixture');
+    const charge = accountPage.transactionTableRow.filter({
+      hasText: 'FIN133 fixture - keep my note',
+    });
+    await charge.getByTestId('select').click();
+    await upload();
+    await expect(
+      page.getByText('Bank of America · Selected transactions: 1'),
+    ).toBeVisible();
+    await expect(page.getByText('✓ Found', { exact: true })).toHaveCount(3);
+    await expect(page.getByText(/1 positive order total/)).toBeVisible();
+    await expect(
+      page.getByText(/1 gift certificate refund.* excluded/),
+    ).toBeVisible();
+    await expect(results).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('amazon-ready.png') });
+    await find.click();
+    await expect(
+      results.getByRole('button', { name: 'Matched 1', exact: true }),
+    ).toBeVisible();
+    await expect(
+      results.getByRole('button', { name: 'All 1', exact: true }),
+    ).toBeVisible();
+    await expect(results.getByText('Synthetic kettle')).toBeVisible();
+    await expect(results.getByText('Synthetic kitchen tools')).toBeVisible();
+    await expect(
+      results.getByRole('button', { name: /Attach selected/ }),
+    ).toBeDisabled();
+    await page.screenshot({
+      path: test.info().outputPath('amazon-matches.png'),
+    });
+    await back.click();
+    await page.getByRole('button', { name: 'Keep reviewing' }).click();
+    await expect(results.getByText('Synthetic kettle')).toBeVisible();
+    await back.click();
+    await page.getByRole('button', { name: 'Discard and leave' }).click();
+    await expect(charge.getByTestId('notes')).toHaveText(
+      'FIN133 fixture - keep my note',
+    );
+    await expect(charge.getByTestId('debit')).toHaveText('53.11');
+    await expect(search).toHaveValue('FIN133 fixture');
+
+    await page.evaluate(async () => {
+      const { $send } = window;
+      const account = (await $send('accounts-get')).find(
+        row => row.name === 'Ally Savings',
+      );
+      if (!account) throw new Error('Missing second demo account');
+      await $send('transactions-batch-update', {
+        added: Array.from({ length: 160 }, () => ({
+          id: crypto.randomUUID(),
+          account: account.id,
+          date: '2026-12-02',
+          amount: -100,
+          notes: 'FIN133 fixture - not Amazon',
+        })),
+      });
+    });
+
+    accountPage = await navigation.goToAccountPage('All accounts');
+    await accountPage.waitFor();
+    await search.fill('FIN133 fixture');
+    await expect(
+      page.getByText('FIN133 fixture - not Amazon').first(),
+    ).toBeVisible();
+    await expect(
+      page.getByText('FIN133 fixture - keep my note', { exact: true }),
+    ).toHaveCount(0);
+    await upload();
+    await expect(
+      page.getByText('All Accounts · Transactions in scope: 162'),
+    ).toBeVisible();
+    await find.click();
+    await expect(
+      results.getByRole('button', { name: 'Matched 1', exact: true }),
+    ).toBeVisible();
+    await expect(
+      results.getByRole('button', { name: 'Unmatched 1', exact: true }),
+    ).toBeVisible();
+    await expect(
+      results.getByRole('button', { name: 'All 2', exact: true }),
+    ).toBeVisible();
   });
 
   test('creates a new account and views the initial balance transaction', async () => {
