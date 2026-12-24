@@ -28,6 +28,7 @@ type AmazonNoteUpdate =
 type AmazonNotesIndex = {
   purchaseOwners: ReadonlyMap<string, ReadonlySet<string>>;
   attachedTransactionIds: ReadonlySet<string>;
+  notesByTransaction: ReadonlyMap<string, string>;
 };
 
 type AmazonNoteSelection = Pick<AmazonNoteDetails, 'kind' | 'orderId'> & {
@@ -197,17 +198,21 @@ export function buildAmazonNotesIndex(
 ): AmazonNotesIndex {
   const purchaseOwners = new Map<string, Set<string>>();
   const attachedTransactionIds = new Set<string>();
+  const notesByTransaction = new Map<string, string>();
   for (const { id, notes } of rows) {
     if (!notes) continue;
     const { openers, closers, purchaseOrderIds } = scanAmazonNoteMarkers(notes);
-    if (openers.length || closers.length) attachedTransactionIds.add(id);
+    if (openers.length || closers.length) {
+      attachedTransactionIds.add(id);
+      notesByTransaction.set(id, notes);
+    }
     for (const orderId of purchaseOrderIds) {
       const owners = purchaseOwners.get(orderId) ?? new Set<string>();
       owners.add(id);
       purchaseOwners.set(orderId, owners);
     }
   }
-  return { purchaseOwners, attachedTransactionIds };
+  return { purchaseOwners, attachedTransactionIds, notesByTransaction };
 }
 
 export function findAmazonPurchaseConflicts(

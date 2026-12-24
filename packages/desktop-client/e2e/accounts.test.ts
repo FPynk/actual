@@ -196,6 +196,158 @@ test.describe('Accounts', () => {
     ).toBeDisabled();
   });
 
+  test('Amazon Review resolves ambiguous and manual matches without writing Notes', async () => {
+    await page.evaluate(async () => {
+      const account = (await window.$send('accounts-get')).find(
+        row => row.name === 'Bank of America',
+      );
+      if (!account) throw new Error('Missing demo account');
+      const payee = await window.$send('payee-create', {
+        name: 'Amazon Mktpl*FIN134',
+      });
+      await window.$send('transactions-batch-update', {
+        added: [
+          {
+            id: crypto.randomUUID(),
+            account: account.id,
+            date: '2026-12-01',
+            payee,
+            amount: -5311,
+            notes: 'FIN134 fixture conflict',
+          },
+          {
+            id: crypto.randomUUID(),
+            account: account.id,
+            date: '2026-12-01',
+            payee,
+            amount: -4800,
+            notes: 'FIN134 fixture manual',
+          },
+          {
+            id: crypto.randomUUID(),
+            account: account.id,
+            date: '2026-12-01',
+            payee,
+            amount: -1425,
+            notes:
+              'FIN134 fixture attached\n\n[Amazon Order: attached]\n- Old product ($14.25)\n[/Amazon]',
+          },
+          {
+            id: crypto.randomUUID(),
+            account: account.id,
+            date: '2026-12-01',
+            payee,
+            amount: 500,
+            notes: 'FIN134 fixture refund',
+          },
+        ],
+      });
+    });
+    const readFixtureTransactions = () =>
+      page.evaluate(async () => {
+        const { data } = await window.$query(
+          window
+            .$q('transactions')
+            .filter({ notes: { $like: 'FIN134 fixture%' } })
+            .select(['id', 'amount', 'payee', 'notes']),
+        );
+        return data.sort((left, right) => left.id.localeCompare(right.id));
+      });
+    const beforeReview = await readFixtureTransactions();
+    expect(beforeReview).toHaveLength(4);
+    accountPage = await navigation.goToAccountPage('Bank of America');
+    await accountPage.waitFor();
+    await page
+      .getByPlaceholder('Search', { exact: true })
+      .fill('FIN134 fixture');
+    const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+    await writer.add(
+      'Your Amazon Orders/Order History.csv',
+      new TextReader(
+        [
+          'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity',
+          'order-one,USD,First synthetic order,53.11,2026-12-01,2026-12-01,Closed,1',
+          'order-two,USD,Second synthetic order,53.11,2026-12-01,2026-12-01,Closed,1',
+          'manual-order,USD,Out of window product,53.11,2026-10-01,2026-10-01,Closed,1',
+          'attached,USD,New product,14.25,2026-12-01,2026-12-01,Closed,1',
+        ].join('\n'),
+      ),
+    );
+    await writer.add(
+      'Your Returns & Refunds/Refund Details.csv',
+      new TextReader(
+        'Order ID,Currency,Refund Amount,Refund Date,Payment Status\norder-one,USD,5.00,2026-12-01,Completed',
+      ),
+    );
+    const zip = await writer.close();
+    await page.getByRole('button', { name: 'Amazon Review' }).click();
+    await page.getByLabel('Amazon export ZIP').setInputFiles({
+      name: 'synthetic-fin134.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await zip.arrayBuffer()),
+    });
+    await expect(page.getByText('4 positive order totals')).toBeVisible();
+    const currency = page.getByLabel(
+      'Currency of the transactions in this budget',
+    );
+    if (await currency.isVisible()) await currency.selectOption('USD');
+    await page.getByRole('button', { name: 'Find matches' }).click();
+    const results = page.getByRole('region', { name: 'Amazon match results' });
+    await results.getByRole('button', { name: /Needs review/ }).click();
+    const conflict = results.getByRole('row').filter({ hasText: '-$53.11' });
+    await conflict.getByRole('button', { name: 'Review options' }).click();
+    await expect(results.getByRole('radio')).toHaveCount(2);
+    await results.getByRole('radio').first().check();
+    await expect(conflict.getByRole('checkbox')).toBeChecked();
+    await page.screenshot({
+      path: test.info().outputPath('fin134-conflict.png'),
+    });
+    const refund = results.getByRole('row').filter({ hasText: '$5.00' });
+    await refund.getByRole('button', { name: 'Review options' }).click();
+    const refundChoices = refund.locator('xpath=following-sibling::tr[1]');
+    await expect(refundChoices.getByText('Original order items')).toBeVisible();
+    await refundChoices.getByRole('radio').check();
+    await expect(refund.getByRole('checkbox')).toBeChecked();
+    await results.getByRole('button', { name: /Unmatched/ }).click();
+    const manual = results.getByRole('row').filter({ hasText: '-$48.00' });
+    await manual.getByRole('button', { name: 'Search Amazon orders' }).click();
+    await results
+      .getByRole('searchbox', { name: 'Search imported Amazon orders' })
+      .fill('Out of window');
+    await results.getByRole('button', { name: 'Select', exact: true }).click();
+    await expect(
+      page.getByRole('dialog', { name: 'Amounts do not match' }),
+    ).toContainText('$5.11');
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(manual.getByRole('checkbox')).toHaveCount(0);
+    await results.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('button', { name: 'Use this order anyway' }).click();
+    await expect(manual.getByRole('checkbox')).toBeChecked();
+    await results.getByRole('button', { name: /Previously attached/ }).click();
+    const attached = results.getByRole('row').filter({ hasText: '-$14.25' });
+    await attached
+      .getByRole('button', { name: 'Compare Amazon details' })
+      .click();
+    await expect(results).toContainText('Old product');
+    await expect(results).toContainText('New product');
+    await results
+      .getByRole('button', { name: 'Replace Amazon details' })
+      .click();
+    await expect(attached.getByRole('checkbox')).toBeChecked();
+    await expect(results.getByRole('status')).toContainText('4 selected');
+    await expect(
+      results.getByRole('button', { name: /Attach selected/ }),
+    ).toBeDisabled();
+    await page.screenshot({
+      path: test.info().outputPath('fin134-replacement.png'),
+    });
+    await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await page.getByRole('button', { name: 'Discard and leave' }).click();
+    await expect(page.getByText('FIN134 fixture conflict')).toBeVisible();
+    await expect(page.getByText('Old product', { exact: false })).toBeVisible();
+    expect(await readFixtureTransactions()).toEqual(beforeReview);
+  });
+
   test('Amazon Review finds a full order in checked or filtered scope without writing Notes', async () => {
     await page.evaluate(async () => {
       const { $send } = window;

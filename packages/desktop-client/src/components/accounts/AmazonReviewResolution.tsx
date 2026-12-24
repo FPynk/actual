@@ -1,0 +1,276 @@
+import { useState } from 'react';
+import { Dialog, Modal, ModalOverlay } from 'react-aria-components';
+import { Trans, useTranslation } from 'react-i18next';
+
+import { Button } from '@actual-app/components/button';
+import { theme } from '@actual-app/components/theme';
+import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
+
+import type { AmazonReviewOption, AmazonReviewRow } from './amazon-matcher';
+
+export function AmazonReviewResolution({
+  row,
+  selected,
+  isReserved,
+  onChoose,
+}: {
+  row: AmazonReviewRow;
+  selected?: AmazonReviewOption;
+  isReserved: (option: AmazonReviewOption) => boolean;
+  onChoose: (option?: AmazonReviewOption) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const [query, setQuery] = useState('');
+  const [warning, setWarning] = useState<AmazonReviewOption>();
+  const format = (amount: number) =>
+    new Intl.NumberFormat(i18n.resolvedLanguage, {
+      style: 'currency',
+      currency: row.currency,
+    }).format(amount / 10 ** getDecimalPlaces(row.currency));
+
+  if (row.status === 'matched') return null;
+  const attached = row.attachment;
+  if (row.status === 'previously-attached') {
+    if (!attached || attached.status === 'malformed') {
+      return (
+        <p>
+          <Trans>
+            Amazon note boundaries are invalid or ambiguous; replacement is
+            unavailable.
+          </Trans>
+        </p>
+      );
+    }
+    if (attached.status === 'identical') {
+      return (
+        <p>
+          <Trans>Already attached</Trans>
+        </p>
+      );
+    }
+    if (attached.status === 'unavailable') {
+      return (
+        <p>
+          <Trans>No comparable details were found in this export.</Trans>
+        </p>
+      );
+    }
+    return (
+      <div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ flex: '1 1 180px', minWidth: 0 }}>
+            <strong>
+              <Trans>Currently in Notes</Trans>
+            </strong>
+            <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {attached.current}
+            </pre>
+          </div>
+          <div style={{ flex: '1 1 180px', minWidth: 0 }}>
+            <strong>
+              <Trans>Proposed details</Trans>
+            </strong>
+            <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {attached.proposed}
+            </pre>
+          </div>
+        </div>
+        <p>
+          <Trans>Your personal notes will remain unchanged.</Trans>
+        </p>
+        <Button onPress={() => onChoose()}>
+          <Trans>Keep original</Trans>
+        </Button>{' '}
+        <Button
+          isDisabled={!attached.option || isReserved(attached.option)}
+          onPress={() => onChoose(attached.option)}
+        >
+          <Trans>Replace Amazon details</Trans>
+        </Button>
+        {selected && (
+          <p>
+            <Trans>Replacement selected; nothing has been saved.</Trans>
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  const manual = row.status === 'unmatched' && row.amount < 0;
+  const options = manual ? (row.manualOptions ?? []) : row.options;
+  if (!manual && row.status !== 'needs-review') return null;
+  const available = options.filter(option =>
+    [option.orderId, ...option.products].some(value =>
+      value
+        .toLocaleLowerCase(i18n.resolvedLanguage)
+        .includes(query.trim().toLocaleLowerCase(i18n.resolvedLanguage)),
+    ),
+  );
+  return (
+    <div>
+      <div style={{ display: 'grid', gap: 8, paddingBlock: 8 }}>
+        {manual && (
+          <input
+            type="search"
+            aria-label={t('Search imported Amazon orders')}
+            placeholder={t('Order ID or product')}
+            value={query}
+            onChange={event => setQuery(event.currentTarget.value)}
+          />
+        )}
+        {!available.length && (
+          <p>
+            <Trans>No available orders found.</Trans>
+          </p>
+        )}
+        {!manual && (
+          <p>
+            <Trans>
+              Select one option or leave unmatched. Nothing is saved yet.
+            </Trans>
+          </p>
+        )}
+        {available.map(option => {
+          const key = `${option.kind}:${option.orderId}:${option.date}:${option.amount}`;
+          const reserved = isReserved(option);
+          const distance = Math.abs(
+            (Date.parse(row.date) - Date.parse(option.date)) / 86_400_000,
+          );
+          return (
+            <div
+              key={key}
+              style={{
+                border: `1px solid ${theme.tableBorder}`,
+                borderRadius: 4,
+                padding: 8,
+              }}
+            >
+              <strong>
+                {option.kind === 'refund' ? t('Refund') : t('Order')}{' '}
+                {option.orderId}
+              </strong>
+              <div>
+                {option.date} · {format(option.amount)}
+                {manual && Number.isFinite(distance)
+                  ? ` · ${t('{{count}} days from order date', { count: distance })}`
+                  : ''}
+              </div>
+              {option.kind === 'refund' && option.products.length > 0 && (
+                <strong>
+                  <Trans>Original order items</Trans>
+                </strong>
+              )}
+              <ul style={{ marginBlock: 4, paddingInlineStart: 20 }}>
+                {option.products.map((product, index) => (
+                  <li key={`${index}:${product}`}>{product}</li>
+                ))}
+              </ul>
+              {reserved && (
+                <p>
+                  <Trans>Already selected for another transaction.</Trans>
+                </p>
+              )}
+              {manual ? (
+                <Button
+                  isDisabled={reserved}
+                  onPress={() => {
+                    if (Math.abs(row.amount) !== option.amount) {
+                      setWarning(option);
+                    } else {
+                      onChoose(option);
+                    }
+                  }}
+                >
+                  <Trans>Select</Trans>
+                </Button>
+              ) : (
+                <label>
+                  <input
+                    type="radio"
+                    name={`amazon-resolution-${row.id}`}
+                    checked={selected === option}
+                    disabled={reserved}
+                    onChange={() => onChoose(option)}
+                  />{' '}
+                  <Trans>Select this match</Trans>
+                </label>
+              )}
+            </div>
+          );
+        })}
+        <Button onPress={() => onChoose()}>
+          <Trans>Leave unmatched</Trans>
+        </Button>
+      </div>
+      {warning && (
+        <ModalOverlay
+          isOpen
+          onOpenChange={isOpen => {
+            if (!isOpen) setWarning(undefined);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 3000,
+            display: 'grid',
+            placeItems: 'center',
+            backgroundColor: `color-mix(in srgb, ${theme.pageBackground} 70%, transparent)`,
+          }}
+        >
+          <Modal isDismissable>
+            <Dialog
+              aria-label={t('Amounts do not match')}
+              style={{
+                backgroundColor: theme.modalBackground,
+                color: theme.pageText,
+                borderRadius: 8,
+                padding: 20,
+                maxWidth: 'min(480px, 90vw)',
+              }}
+            >
+              <h2>
+                <Trans>Amounts do not match</Trans>
+              </h2>
+              <p>
+                {t('Amazon order: {{amount}}', {
+                  amount: format(warning.amount),
+                })}
+              </p>
+              <p>
+                {t('Bank charge: {{amount}}', {
+                  amount: format(Math.abs(row.amount)),
+                })}
+              </p>
+              <p>
+                {t('Difference: {{amount}}', {
+                  amount: format(
+                    Math.abs(Math.abs(row.amount) - warning.amount),
+                  ),
+                })}
+              </p>
+              <p>
+                <Trans>
+                  Only Notes would change after confirmation. The bank charge
+                  stays unchanged.
+                </Trans>
+              </p>
+              <Button onPress={() => setWarning(undefined)}>
+                <Trans>Cancel</Trans>
+              </Button>{' '}
+              <Button
+                variant="primary"
+                isDisabled={isReserved(warning)}
+                onPress={() => {
+                  onChoose(warning);
+                  setWarning(undefined);
+                }}
+              >
+                <Trans>Use this order anyway</Trans>
+              </Button>
+            </Dialog>
+          </Modal>
+        </ModalOverlay>
+      )}
+    </div>
+  );
+}

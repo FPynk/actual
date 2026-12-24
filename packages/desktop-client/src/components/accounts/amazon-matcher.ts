@@ -1,6 +1,7 @@
 import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
 
 import type { AmazonExport } from './amazon-export';
+import { parseAmazonNotes, planAmazonNoteUpdate } from './amazon-notes';
 
 type AmazonTransaction = {
   id: string;
@@ -14,6 +15,7 @@ type AmazonTransaction = {
 type AmazonNotesLookup = {
   purchaseOwners: ReadonlyMap<string, ReadonlySet<string>>;
   attachedTransactionIds: ReadonlySet<string>;
+  notesByTransaction?: ReadonlyMap<string, string>;
 };
 
 export type AmazonReviewOption = {
@@ -22,11 +24,20 @@ export type AmazonReviewOption = {
   amount: number;
   date: string;
   kind: 'purchase' | 'refund';
+  currency?: string;
+  lineTotals?: readonly string[];
 };
 
 export type AmazonReviewRow = AmazonTransaction & {
   status: 'matched' | 'needs-review' | 'unmatched' | 'previously-attached';
   options: readonly AmazonReviewOption[];
+  manualOptions?: readonly AmazonReviewOption[];
+  attachment?: {
+    status: 'identical' | 'different' | 'unavailable' | 'malformed';
+    current?: string;
+    proposed?: string;
+    option?: AmazonReviewOption;
+  };
   reason?:
     | 'purchase-conflict'
     | 'purchase-date-tie'
@@ -65,6 +76,7 @@ function collectOrders(data: AmazonExport) {
       orderId: string;
       currency: string;
       products: string[];
+      lineTotals: string[];
       amount: number;
       orderDates: Set<string>;
       shipDates: Set<string>;
@@ -81,6 +93,7 @@ function collectOrders(data: AmazonExport) {
         currency,
         amount: 0,
         products: [],
+        lineTotals: [],
         orderDates: new Set(),
         shipDates: new Set(),
       };
@@ -89,6 +102,7 @@ function collectOrders(data: AmazonExport) {
     order.amount += readMinorUnits(item.total, currency);
     if (!Number.isSafeInteger(order.amount)) order.amount = NaN;
     order.products.push(item.productName);
+    order.lineTotals.push(item.total);
     order.orderDates.add(item.orderDate);
     order.shipDates.add(item.shipDate);
   }
@@ -209,6 +223,43 @@ export function matchAmazonTransactions(
   }
 
   const orders = collectOrders(data);
+  const orderOptions = [...orders.values()].flatMap(order => {
+    const orderDays = [...order.orderDates].map(toDay).filter(Number.isFinite);
+    const dates = [
+      ...orderDays,
+      ...[...order.shipDates].map(toDay).filter(Number.isFinite),
+    ];
+    if (
+      !(order.amount > 0) ||
+      !Number.isSafeInteger(order.amount) ||
+      !dates.length
+    ) {
+      return [];
+    }
+    return [
+      {
+        orderId: order.orderId,
+        amount: order.amount,
+        date: isoDay(Math.min(...(orderDays.length ? orderDays : dates))),
+        products: order.products,
+        lineTotals: order.lineTotals,
+        currency: order.currency,
+        kind: 'purchase',
+      } satisfies AmazonReviewOption,
+    ];
+  });
+  const availableOrdersByCurrency = new Map<string, AmazonReviewOption[]>();
+  for (const option of orderOptions) {
+    if (
+      !option.currency ||
+      notesIndex.purchaseOwners.get(option.orderId)?.size
+    ) {
+      continue;
+    }
+    const available = availableOrdersByCurrency.get(option.currency) ?? [];
+    available.push(option);
+    availableOrdersByCurrency.set(option.currency, available);
+  }
   const purchases = [...orders.values()].flatMap(order => {
     if (order.amount <= 0 || !Number.isFinite(order.amount)) return [];
     if (notesIndex.purchaseOwners.get(order.orderId)?.size) return [];
@@ -234,6 +285,8 @@ export function matchAmazonTransactions(
             ),
           ),
           products: order.products,
+          lineTotals: order.lineTotals,
+          currency: order.currency,
           kind: 'purchase',
         } satisfies AmazonReviewOption,
       },
@@ -314,6 +367,7 @@ export function matchAmazonTransactions(
         products:
           orders.get(JSON.stringify([refund.orderId, currency]))?.products ??
           [],
+        currency,
         kind: 'refund',
       },
       count: 1,
@@ -343,7 +397,89 @@ export function matchAmazonTransactions(
     ({ id, date, payee, account, amount, currency }) => {
       const row = { id, date, payee, account, amount, currency };
       if (notesIndex.attachedTransactionIds.has(id)) {
-        return { ...row, status: 'previously-attached', options: [] };
+        const currentNotes = notesIndex.notesByTransaction?.get(id);
+        const parsed = parseAmazonNotes(currentNotes);
+        if (parsed.status !== 'attached') {
+          return {
+            ...row,
+            status: 'previously-attached',
+            options: [],
+            attachment: { status: 'malformed' },
+          };
+        }
+        const existingOwners = notesIndex.purchaseOwners.get(
+          parsed.block.orderId,
+        );
+        const ownerConflict =
+          parsed.block.kind === 'purchase' &&
+          existingOwners &&
+          [...existingOwners].some(owner => owner !== id);
+        const matchingRefunds = [...refunds.values()]
+          .filter(refund => refund.count === 1)
+          .map(refund => refund.option)
+          .filter(
+            candidate =>
+              candidate.orderId === parsed.block.orderId &&
+              candidate.currency === normalizeCurrency(currency) &&
+              candidate.amount === amount &&
+              Math.abs(toDay(candidate.date) - toDay(date)) <= matchWindow,
+          );
+        const option = ownerConflict
+          ? undefined
+          : parsed.block.kind === 'purchase' && amount < 0
+            ? orderOptions.find(
+                candidate =>
+                  candidate.orderId === parsed.block.orderId &&
+                  candidate.currency === normalizeCurrency(currency),
+              )
+            : parsed.block.kind === 'refund' &&
+                amount > 0 &&
+                matchingRefunds.length === 1
+              ? matchingRefunds[0]
+              : undefined;
+        const details =
+          option &&
+          (option.kind === 'purchase'
+            ? {
+                kind: 'purchase' as const,
+                orderId: option.orderId,
+                items: option.products.map((productName, index) => ({
+                  productName,
+                  lineTotal: formatNoteAmount(
+                    option.lineTotals?.[index] ?? '',
+                    currency,
+                  ),
+                })),
+              }
+            : {
+                kind: 'refund' as const,
+                orderId: option.orderId,
+                refundAmount: formatMinorAmount(option.amount, currency),
+                originalItems: option.products,
+              });
+        const update = details && planAmazonNoteUpdate(currentNotes, details);
+        const status =
+          update?.status === 'identical'
+            ? 'identical'
+            : update?.status === 'replace'
+              ? 'different'
+              : 'unavailable';
+        const proposed =
+          update?.status === 'replace'
+            ? parseAmazonNotes(update.notes)
+            : undefined;
+        return {
+          ...row,
+          status: 'previously-attached',
+          options: option ? [option] : [],
+          attachment: {
+            status,
+            current: parsed.block.text,
+            proposed:
+              proposed?.status === 'attached' ? proposed.block.text : undefined,
+            option,
+          },
+        };
       }
       const proposals = proposalsByTransaction.get(id) ?? [];
       if (!proposals.length) {
@@ -351,6 +487,11 @@ export function matchAmazonTransactions(
           ...row,
           options: [],
           status: 'unmatched',
+          manualOptions:
+            amount < 0
+              ? (availableOrdersByCurrency.get(normalizeCurrency(currency)) ??
+                [])
+              : [],
           reason:
             amount < 0
               ? 'no-eligible-purchase'
@@ -371,4 +512,15 @@ export function matchAmazonTransactions(
       };
     },
   );
+}
+
+function formatMinorAmount(amount: number, currency: string) {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(
+    amount / 10 ** getDecimalPlaces(currency),
+  );
+}
+
+function formatNoteAmount(amount: string, currency: string) {
+  const minor = readMinorUnits(amount, currency);
+  return Number.isSafeInteger(minor) ? formatMinorAmount(minor, currency) : '';
 }

@@ -314,4 +314,61 @@ describe('matchAmazonTransactions', () => {
       ),
     ).toThrow('Too many Amazon match candidates');
   });
+
+  it('keeps manual orders outside the date window but excludes orders already attached elsewhere', () => {
+    const rows = matchAmazonTransactions(
+      [transaction('manual', { date: '2026-12-30' })],
+      amazonExport([item(), item({ orderId: 'already-owned' })]),
+      {
+        purchaseOwners: new Map([
+          ['already-owned', new Set(['other-account'])],
+        ]),
+        attachedTransactionIds: new Set(),
+      },
+    );
+    expect(rows[0].status).toBe('unmatched');
+    expect(rows[0].manualOptions?.map(option => option.orderId)).toEqual([
+      'order-1',
+    ]);
+  });
+
+  it('compares a valid attached block and prevents replacement of malformed blocks', () => {
+    const notes =
+      '[Amazon Order: order-1]\n- Water pitcher ($53.11)\n[/Amazon]';
+    const rows = matchAmazonTransactions(
+      [transaction('same'), transaction('different'), transaction('broken')],
+      amazonExport([item()]),
+      {
+        purchaseOwners: new Map(),
+        attachedTransactionIds: new Set(['same', 'different', 'broken']),
+        notesByTransaction: new Map([
+          ['same', notes],
+          ['different', notes.replace('Water pitcher', 'Old product')],
+          ['broken', '[Amazon Order: order-1]'],
+        ]),
+      },
+    );
+    expect(rows.map(row => row.attachment?.status)).toEqual([
+      'identical',
+      'different',
+      'malformed',
+    ]);
+    expect(rows[1].attachment?.proposed).toContain('Water pitcher');
+    expect(rows[2].attachment?.option).toBeUndefined();
+  });
+
+  it('does not propose replacing a purchase also attached to another account', () => {
+    const notes = '[Amazon Order: order-1]\n- Old product ($53.11)\n[/Amazon]';
+    const [row] = matchAmazonTransactions(
+      [transaction('current')],
+      amazonExport([item()]),
+      {
+        purchaseOwners: new Map([['order-1', new Set(['current', 'other'])]]),
+        attachedTransactionIds: new Set(['current']),
+        notesByTransaction: new Map([['current', notes]]),
+      },
+    );
+    expect(row.attachment?.status).toBe('unavailable');
+    expect(row.attachment?.option).toBeUndefined();
+  });
 });
