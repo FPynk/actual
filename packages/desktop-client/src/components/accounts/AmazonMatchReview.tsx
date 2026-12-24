@@ -395,9 +395,9 @@ function AmazonReviewItems({
       'More than one purchase could match this transaction.',
     ),
     'purchase-date-tie': t(
-      'More than one order is equally close to the transaction date.',
+      'Multiple transactions are equally close to this order.',
     ),
-    'refund-conflict': t('More than one refund could match this transaction.'),
+    'refund-conflict': t('Multiple refunds or deposits qualify.'),
     'duplicate-refund': t('The Amazon export lists duplicate refunds.'),
     'unknown-refund-destination': t(
       'The Amazon export does not identify the refund destination.',
@@ -430,7 +430,11 @@ function AmazonReviewItems({
         <>
           {isRefund && (
             <strong>
-              <Trans>Refund</Trans>
+              {firstOption.products.length > 0 ? (
+                <Trans>Refund · Original order items</Trans>
+              ) : (
+                <Trans>Refund</Trans>
+              )}
             </strong>
           )}
           <ProductNames products={firstOption.products} expanded={false} />
@@ -456,6 +460,11 @@ function AmazonReviewItems({
                 )}
               </FinancialText>
             </div>
+            {option.kind === 'refund' && option.products.length > 0 && (
+              <strong>
+                <Trans>Original order items</Trans>
+              </strong>
+            )}
             <ProductNames products={option.products} expanded />
           </div>
         ))}

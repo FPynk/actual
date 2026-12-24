@@ -211,7 +211,7 @@ function ExportSummary({
   const { t } = useTranslation();
   const [chosenCurrency, setChosenCurrency] = useState('');
   const { positiveOrders, excludedGiftRefunds } = summarizeAmazonExport(data);
-  const currencies = Array.from(
+  const exportCurrencies = Array.from(
     new Set([
       ...data.orderItems.map(item => item.currency.trim().toUpperCase()),
       ...(data.refunds ?? []).map(refund =>
@@ -219,11 +219,19 @@ function ExportSummary({
       ),
     ]),
   )
-    .filter(code => code && getCurrency(code).code === code)
+    .filter(Boolean)
     .sort();
+  const currencies = exportCurrencies.filter(code => {
+    const candidate = getCurrency(code);
+    return (
+      candidate.code === code &&
+      candidate.decimalPlaces === getCurrency('').decimalPlaces
+    );
+  });
   const currency = currencyCode || chosenCurrency;
-  const requiresCurrency = !currencyCode && currencies.length > 0;
-  const ready = canMatch && (!requiresCurrency || currency !== '');
+  const requiresCurrency = !currencyCode && exportCurrencies.length > 0;
+  const ready =
+    canMatch && (!requiresCurrency || currencies.includes(currency));
   return (
     <>
       <View
@@ -297,7 +305,7 @@ function ExportSummary({
           data.skipped,
         )}
       </small>
-      {requiresCurrency && (
+      {requiresCurrency && currencies.length > 0 && (
         <label
           style={{
             display: 'flex',
@@ -336,9 +344,13 @@ function ExportSummary({
             })
           : !canMatch
             ? t('No transactions are available to compare in this scope.')
-            : t(
-                'Choose your budget currency to compare amounts in the same currency.',
-              )}
+            : currencies.length === 0
+              ? t(
+                  'Choose your budget currency in Settings before comparing amounts from this export.',
+                )
+              : t(
+                  'Choose your budget currency to compare amounts in the same currency.',
+                )}
       </output>
       <View style={{ alignItems: 'flex-end' }}>
         <Button

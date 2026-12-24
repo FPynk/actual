@@ -61,7 +61,7 @@ export async function findAmazonRegisterMatches({
     for (let offset = 0; offset < selectedIds.length; offset += 400) {
       signal.throwIfAborted();
       const response = await aqlQuery(
-        register.filter({
+        register.options({ splits: 'none' }).filter({
           id: { $oneof: selectedIds.slice(offset, offset + 400) },
         }),
       );

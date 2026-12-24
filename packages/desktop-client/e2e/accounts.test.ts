@@ -155,15 +155,17 @@ test.describe('Accounts', () => {
       },
       Array.from(new Uint8Array(await zip.arrayBuffer())),
     );
-    await page
-      .getByText('Or drop one original Amazon export ZIP here.', {
-        exact: false,
-      })
-      .dispatchEvent('drop', {
-        dataTransfer: droppedZip,
-      });
+    const dropZone = page.getByText(
+      'Or drop one original Amazon export ZIP here.',
+    );
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await dropZone.dispatchEvent('dragenter', { dataTransfer: droppedZip });
+    await dropZone.dispatchEvent('dragover', { dataTransfer: droppedZip });
+    await dropZone.dispatchEvent('drop', { dataTransfer: droppedZip });
     await droppedZip.dispose();
     await expect(page.getByText('dropped.zip')).toBeVisible();
+    expect(pageErrors).toEqual([]);
     await expect(
       page.getByRole('button', { name: 'Find matches' }),
     ).toBeVisible();
@@ -173,6 +175,25 @@ test.describe('Accounts', () => {
     await expect(
       page.getByRole('button', { name: 'Find matches' }),
     ).toHaveCount(0);
+
+    const yenExport = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+    await yenExport.add(
+      'Your Amazon Orders/Order History.csv',
+      new TextReader(
+        'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity\nsynthetic-2,JPY,Synthetic purchase,1350,2026-11-30,2026-12-01,Closed,1',
+      ),
+    );
+    await input.setInputFiles({
+      name: 'synthetic-yen-export.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await (await yenExport.close()).arrayBuffer()),
+    });
+    await expect(
+      page.getByText(/Choose your budget currency in Settings/),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Find matches' }),
+    ).toBeDisabled();
   });
 
   test('Amazon Review finds a full order in checked or filtered scope without writing Notes', async () => {
@@ -333,6 +354,38 @@ test.describe('Accounts', () => {
     ).toBeVisible();
     await expect(
       results.getByRole('button', { name: 'All 2', exact: true }),
+    ).toBeVisible();
+
+    await back.click();
+    await page.getByRole('button', { name: 'Discard and leave' }).click();
+    await page.evaluate(async () => {
+      const { $send } = window;
+      const account = (await $send('accounts-get')).find(
+        row => row.name === 'Ally Savings',
+      );
+      if (!account) throw new Error('Missing second demo account');
+      await $send('transaction-add', {
+        id: crypto.randomUUID(),
+        account: account.id,
+        date: '2026-12-01',
+        amount: -5311,
+        notes:
+          '[Amazon Order: 112-1234567-1234567]\n- Prior purchase ($53.11)\n[/Amazon]',
+      });
+    });
+    accountPage = await navigation.goToAccountPage('Bank of America');
+    await accountPage.waitFor();
+    await search.fill('FIN133 fixture - keep my note');
+    await upload();
+    await expect(
+      page.getByText('Bank of America · Transactions in scope: 1'),
+    ).toBeVisible();
+    await find.click();
+    await expect(
+      results.getByRole('button', { name: 'Matched 0', exact: true }),
+    ).toBeVisible();
+    await expect(
+      results.getByRole('button', { name: 'Unmatched 1', exact: true }),
     ).toBeVisible();
   });
 

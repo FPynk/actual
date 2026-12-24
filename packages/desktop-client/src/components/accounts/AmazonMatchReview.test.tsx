@@ -165,6 +165,24 @@ test('counts 273 selections hidden by a search in a 285-match review', async () 
   );
 });
 
+test('labels refund products as original order items, not as refunded items', async () => {
+  const user = userEvent.setup();
+  render(
+    <AmazonMatchReview
+      rows={[
+        {
+          ...rows[0],
+          amount: 500,
+          options: [{ ...charger, amount: 500, kind: 'refund' }],
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText('Refund · Original order items')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'View refund details' }));
+  expect(screen.getByText('Original order items')).toBeInTheDocument();
+});
+
 test('passes the entire selection only on an enabled attach press', async () => {
   const user = userEvent.setup();
   const onAttachSelected = vi.fn();
