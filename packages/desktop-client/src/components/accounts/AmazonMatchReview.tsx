@@ -322,9 +322,16 @@ export function AmazonMatchReview({
                             deselected.has(row.id) &&
                             isReserved(selectedOption(row)!, row.id)
                           }
-                          onChange={() =>
-                            setDeselected(values => toggleId(values, row.id))
-                          }
+                          onChange={() => {
+                            if (
+                              choices.has(row.id) &&
+                              !deselected.has(row.id)
+                            ) {
+                              choose(row);
+                            } else {
+                              setDeselected(values => toggleId(values, row.id));
+                            }
+                          }}
                         />
                       )}
                     </td>
@@ -479,9 +486,10 @@ export function AmazonMatchReview({
         <Button
           variant="bare"
           isDisabled={!selectedIds.length}
-          onPress={() =>
-            setDeselected(values => new Set([...values, ...selectedIds]))
-          }
+          onPress={() => {
+            setChoices(new Map());
+            setDeselected(values => new Set([...values, ...selectedIds]));
+          }}
         >
           <Trans>Deselect all</Trans>
         </Button>

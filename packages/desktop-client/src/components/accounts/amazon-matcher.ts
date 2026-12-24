@@ -26,6 +26,7 @@ export type AmazonReviewOption = {
   kind: 'purchase' | 'refund';
   currency?: string;
   lineTotals?: readonly string[];
+  unknownDestination?: boolean;
 };
 
 export type AmazonReviewRow = AmazonTransaction & {
@@ -355,6 +356,7 @@ export function matchAmazonTransactions(
     const existing = refunds.get(key);
     if (existing) {
       existing.count++;
+      if (destination !== 'bank') existing.option.unknownDestination = true;
       continue;
     }
     refunds.set(key, {
@@ -369,6 +371,7 @@ export function matchAmazonTransactions(
           [],
         currency,
         kind: 'refund',
+        unknownDestination: destination !== 'bank',
       },
       count: 1,
       knownBankDestination: destination === 'bank',

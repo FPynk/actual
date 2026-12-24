@@ -160,6 +160,14 @@ export function AmazonReviewResolution({
                   <Trans>Original order items</Trans>
                 </strong>
               )}
+              {option.unknownDestination && (
+                <p>
+                  <Trans>
+                    Refund destination unknown. Confirm whether this was paid to
+                    your card.
+                  </Trans>
+                </p>
+              )}
               <ul style={{ marginBlock: 4, paddingInlineStart: 20 }}>
                 {option.products.map((product, index) => (
                   <li key={`${index}:${product}`}>{product}</li>
@@ -190,7 +198,11 @@ export function AmazonReviewResolution({
                     name={`amazon-resolution-${row.id}`}
                     checked={selected === option}
                     disabled={reserved}
-                    onChange={() => onChoose(option)}
+                    onChange={() =>
+                      option.unknownDestination
+                        ? setWarning(option)
+                        : onChoose(option)
+                    }
                   />{' '}
                   <Trans>Select this match</Trans>
                 </label>
@@ -219,7 +231,11 @@ export function AmazonReviewResolution({
         >
           <Modal isDismissable>
             <Dialog
-              aria-label={t('Amounts do not match')}
+              aria-label={
+                warning.unknownDestination
+                  ? t('Confirm refund destination')
+                  : t('Amounts do not match')
+              }
               style={{
                 backgroundColor: theme.modalBackground,
                 color: theme.pageText,
@@ -229,31 +245,46 @@ export function AmazonReviewResolution({
               }}
             >
               <h2>
-                <Trans>Amounts do not match</Trans>
+                {warning.unknownDestination ? (
+                  <Trans>Confirm refund destination</Trans>
+                ) : (
+                  <Trans>Amounts do not match</Trans>
+                )}
               </h2>
-              <p>
-                {t('Amazon order: {{amount}}', {
-                  amount: format(warning.amount),
-                })}
-              </p>
-              <p>
-                {t('Bank charge: {{amount}}', {
-                  amount: format(Math.abs(row.amount)),
-                })}
-              </p>
-              <p>
-                {t('Difference: {{amount}}', {
-                  amount: format(
-                    Math.abs(Math.abs(row.amount) - warning.amount),
-                  ),
-                })}
-              </p>
-              <p>
-                <Trans>
-                  Only Notes would change after confirmation. The bank charge
-                  stays unchanged.
-                </Trans>
-              </p>
+              {warning.unknownDestination ? (
+                <p>
+                  <Trans>
+                    The export does not identify where this refund was sent.
+                    Select it only if you want to match it to this deposit.
+                  </Trans>
+                </p>
+              ) : (
+                <>
+                  <p>
+                    {t('Amazon order: {{amount}}', {
+                      amount: format(warning.amount),
+                    })}
+                  </p>
+                  <p>
+                    {t('Bank charge: {{amount}}', {
+                      amount: format(Math.abs(row.amount)),
+                    })}
+                  </p>
+                  <p>
+                    {t('Difference: {{amount}}', {
+                      amount: format(
+                        Math.abs(Math.abs(row.amount) - warning.amount),
+                      ),
+                    })}
+                  </p>
+                  <p>
+                    <Trans>
+                      Only Notes would change after confirmation. The bank
+                      charge stays unchanged.
+                    </Trans>
+                  </p>
+                </>
+              )}
               <Button onPress={() => setWarning(undefined)}>
                 <Trans>Cancel</Trans>
               </Button>{' '}
@@ -265,7 +296,11 @@ export function AmazonReviewResolution({
                   setWarning(undefined);
                 }}
               >
-                <Trans>Use this order anyway</Trans>
+                {warning.unknownDestination ? (
+                  <Trans>Select refund</Trans>
+                ) : (
+                  <Trans>Use this order anyway</Trans>
+                )}
               </Button>
             </Dialog>
           </Modal>

@@ -306,7 +306,8 @@ test.describe('Accounts', () => {
     await refund.getByRole('button', { name: 'Review options' }).click();
     const refundChoices = refund.locator('xpath=following-sibling::tr[1]');
     await expect(refundChoices.getByText('Original order items')).toBeVisible();
-    await refundChoices.getByRole('radio').check();
+    await refundChoices.getByRole('radio').click();
+    await page.getByRole('button', { name: 'Select refund' }).click();
     await expect(refund.getByRole('checkbox')).toBeChecked();
     await results.getByRole('button', { name: /Unmatched/ }).click();
     const manual = results.getByRole('row').filter({ hasText: '-$48.00' });

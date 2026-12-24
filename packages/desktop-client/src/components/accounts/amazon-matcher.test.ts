@@ -301,6 +301,27 @@ describe('matchAmazonTransactions', () => {
     expect(rows[1].options).toHaveLength(1);
   });
 
+  it('retains unknown destination on an option competing with a bank refund', () => {
+    const [row] = matchAmazonTransactions(
+      [transaction('credit', { amount: 1298, date: '2026-12-09' })],
+      amazonExport(
+        [],
+        [
+          refund({ orderId: 'bank' }),
+          refund({ orderId: 'unknown', destination: null }),
+        ],
+      ),
+      emptyNotes,
+    );
+    expect(row.reason).toBe('refund-conflict');
+    expect(
+      row.options.map(option => [option.orderId, option.unknownDestination]),
+    ).toEqual([
+      ['bank', false],
+      ['unknown', true],
+    ]);
+  });
+
   it('stops when the number of equally eligible combinations is excessive', () => {
     expect(() =>
       matchAmazonTransactions(

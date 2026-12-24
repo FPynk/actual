@@ -354,5 +354,44 @@ test('requires an explicit replacement choice and does not reselect it with Sele
   expect(screen.getByRole('checkbox')).toBeChecked();
   await user.click(screen.getByRole('button', { name: 'Deselect all' }));
   await user.click(screen.getByRole('button', { name: 'Select all' }));
-  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+});
+
+test('deselection clears a manual radio choice using the keyboard', async () => {
+  const user = userEvent.setup();
+  render(<AmazonMatchReview rows={[rows[2]]} />);
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  const radio = screen.getAllByRole('radio')[0];
+  radio.focus();
+  await user.keyboard(' ');
+  expect(radio).toBeChecked();
+  const checkbox = screen.getByRole('checkbox');
+  checkbox.focus();
+  await user.keyboard(' ');
+  expect(radio).not.toBeChecked();
+  expect(screen.queryByText(/Selected:/)).not.toBeInTheDocument();
+});
+
+test('requires confirmation for unknown refund destinations', async () => {
+  const user = userEvent.setup();
+  const refund = {
+    ...rows[2],
+    amount: 1899,
+    options: [
+      { ...charger, kind: 'refund' as const, unknownDestination: true },
+    ],
+  };
+  render(<AmazonMatchReview rows={[refund]} />);
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  await user.click(screen.getByRole('radio'));
+  expect(
+    screen.getByRole('dialog', { name: 'Confirm refund destination' }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('radio')).not.toBeChecked();
+  await user.click(screen.getByRole('radio'));
+  await user.click(screen.getByRole('button', { name: 'Select refund' }));
+  expect(screen.getByRole('radio')).toBeChecked();
 });
