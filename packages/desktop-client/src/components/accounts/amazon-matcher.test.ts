@@ -1,0 +1,317 @@
+import { describe, expect, it } from 'vitest';
+
+import type { AmazonExport } from './amazon-export';
+import {
+  matchAmazonTransactions,
+  summarizeAmazonExport,
+} from './amazon-matcher';
+
+const emptyNotes = {
+  purchaseOwners: new Map(),
+  attachedTransactionIds: new Set<string>(),
+};
+
+function transaction(id: string, fields = {}) {
+  return {
+    id,
+    date: '2026-12-01',
+    payee: 'Amazon',
+    account: 'visa',
+    amount: -5311,
+    currency: 'USD',
+    ...fields,
+  };
+}
+
+function item(fields: Partial<AmazonExport['orderItems'][number]> = {}) {
+  return {
+    orderId: 'order-1',
+    currency: 'USD',
+    productName: 'Water pitcher',
+    total: '53.11',
+    orderDate: '2026-11-29',
+    shipDate: '2026-12-01',
+    ...fields,
+  };
+}
+
+function refund(
+  fields: Partial<NonNullable<AmazonExport['refunds']>[number]> = {},
+) {
+  return {
+    orderId: 'order-1',
+    currency: 'USD',
+    amount: '12.98',
+    date: '2026-12-09',
+    destination: 'CreditCard',
+    ...fields,
+  };
+}
+
+function amazonExport(
+  orderItems: AmazonExport['orderItems'],
+  refunds: AmazonExport['refunds'] = null,
+): AmazonExport {
+  return {
+    orderItems,
+    refunds,
+    hasDestinations: refunds !== null,
+    skipped: { cancelled: 0, zeroQuantity: 0, refunds: 0 },
+  };
+}
+
+describe('matchAmazonTransactions', () => {
+  it('qualifies only the documented, trimmed, case-insensitive displayed payees', () => {
+    const payees = [
+      ' Amazon ',
+      'Amazon.com',
+      'Amazon Mktpl*EXAMPLE',
+      'aMaZoN Prime * Example',
+      'AMZN Mktplace*X1',
+      'AMZN.com*A',
+      'Payment Thank You-Mobile',
+      'Amazon Web Services',
+      'Not Amazon',
+      'AMAZON.COM.BR',
+      'AMZN Marketplace*X1',
+    ];
+    const rows = matchAmazonTransactions(
+      payees.map(payee => transaction(payee, { payee, notes: 'Amazon' })),
+      amazonExport([]),
+      emptyNotes,
+    );
+    expect(rows.map(row => row.id)).toEqual(payees.slice(0, 6));
+    expect(rows.every(row => !('notes' in row))).toBe(true);
+  });
+
+  it('matches one whole exact-amount debit using the line totals once each', () => {
+    const data = amazonExport([
+      item({ total: '12.98', productName: 'Foil' }),
+      item({ total: '9.27', productName: 'Spatulas' }),
+      item({ total: '30.86' }),
+      item({ currency: 'CAD' }),
+      item({ orderId: 'zero', total: '0.00' }),
+    ]);
+    const rows = matchAmazonTransactions(
+      [
+        transaction('full', { currency: 'usd ' }),
+        transaction('split-1', { amount: -2225 }),
+        transaction('split-2', { amount: -3086 }),
+        transaction('wrong-sign', { amount: 5311 }),
+        transaction('wrong-currency', { currency: 'EUR' }),
+        transaction('zero', { amount: 0 }),
+      ],
+      data,
+      emptyNotes,
+    );
+    expect(rows[0]).toMatchObject({
+      status: 'matched',
+      options: [
+        {
+          orderId: 'order-1',
+          amount: 5311,
+          products: ['Foil', 'Spatulas', 'Water pitcher'],
+        },
+      ],
+    });
+    expect(rows.slice(1).map(row => row.status)).toEqual(
+      Array(5).fill('unmatched'),
+    );
+    expect(summarizeAmazonExport(data).positiveOrders).toBe(2);
+  });
+
+  it('uses the nearest order or shipment day and includes day 3 but not day 4', () => {
+    const data = amazonExport([item()]);
+    const findRows = (dates: string[]) =>
+      matchAmazonTransactions(
+        dates.map(date => transaction(date, { date })),
+        data,
+        emptyNotes,
+      );
+    expect(
+      findRows(['2026-11-30', '2026-12-03']).map(row => row.status),
+    ).toEqual(['matched', 'unmatched']);
+    expect(
+      findRows(['2026-12-04', '2026-12-05']).map(row => row.status),
+    ).toEqual(['matched', 'unmatched']);
+    expect(
+      findRows(['2026-11-26', '2026-11-25']).map(row => row.status),
+    ).toEqual(['matched', 'unmatched']);
+  });
+
+  it('converts zoned timestamps but does not shift date-only fields', () => {
+    const data = amazonExport([
+      item({ orderDate: '2026-12-02T01:59:00Z', shipDate: '' }),
+    ]);
+    const transactions = [transaction('candidate', { date: '2026-12-05' })];
+    expect(
+      matchAmazonTransactions(
+        transactions,
+        data,
+        emptyNotes,
+        'America/Los_Angeles',
+      )[0].status,
+    ).toBe('unmatched');
+    expect(
+      matchAmazonTransactions(transactions, data, emptyNotes, 'UTC')[0].status,
+    ).toBe('matched');
+  });
+
+  it('uses Actual precision and never rounds excess-precision line amounts', () => {
+    const rows = matchAmazonTransactions(
+      [
+        transaction('yen', { amount: -15, currency: 'JPY' }),
+        transaction('usd'),
+      ],
+      amazonExport([
+        item({ currency: 'JPY', total: '15.00' }),
+        item({ total: '53.109' }),
+      ]),
+      emptyNotes,
+    );
+    expect(rows.map(row => row.status)).toEqual(['matched', 'unmatched']);
+  });
+
+  it('leaves equally close charges for review', () => {
+    const rows = matchAmazonTransactions(
+      [
+        transaction('date1', { date: '2026-11-30' }),
+        transaction('date2', { date: '2026-12-02' }),
+      ],
+      amazonExport([item()]),
+      emptyNotes,
+    );
+    expect(rows.map(row => [row.status, row.reason])).toEqual([
+      ['needs-review', 'purchase-date-tie'],
+      ['needs-review', 'purchase-date-tie'],
+    ]);
+  });
+
+  it('does not recommend a competing order elsewhere just because it has a closer charge', () => {
+    const rows = matchAmazonTransactions(
+      [transaction('closer'), transaction('shared', { date: '2026-12-04' })],
+      amazonExport([
+        item(),
+        item({ orderId: 'order-2', orderDate: '2026-12-05', shipDate: '' }),
+      ]),
+      emptyNotes,
+    );
+    expect(rows.map(row => row.reason)).toEqual([
+      'purchase-conflict',
+      'purchase-conflict',
+    ]);
+    expect(rows[1].options.map(option => option.orderId)).toEqual([
+      'order-1',
+      'order-2',
+    ]);
+  });
+
+  it('does not automatically attach an order ID twice across currency groups', () => {
+    const rows = matchAmazonTransactions(
+      [transaction('us'), transaction('ca', { currency: 'CAD' })],
+      amazonExport([item(), item({ currency: 'CAD' })]),
+      emptyNotes,
+    );
+    expect(rows.map(row => row.reason)).toEqual([
+      'purchase-conflict',
+      'purchase-conflict',
+    ]);
+  });
+
+  it('blocks repeat purchases across accounts but keeps completed refunds independent', () => {
+    const rows = matchAmazonTransactions(
+      [
+        transaction('original', { account: 'outside-current-account' }),
+        transaction('new'),
+        transaction('credit', { amount: 1298, date: '2026-12-12' }),
+      ],
+      amazonExport([item()], [refund()]),
+      {
+        purchaseOwners: new Map([['order-1', new Set(['original'])]]),
+        attachedTransactionIds: new Set(['original']),
+      },
+    );
+    expect(rows.map(row => row.status)).toEqual([
+      'previously-attached',
+      'unmatched',
+      'matched',
+    ]);
+    expect(rows[2].options[0]).toMatchObject({
+      kind: 'refund',
+      products: ['Water pitcher'],
+    });
+  });
+
+  it('excludes gift refunds and only compares deposits against the refund date', () => {
+    const data = amazonExport(
+      [item()],
+      [
+        refund({ destination: 'ElectronicGiftCertificate' }),
+        refund({ amount: '22.15' }),
+      ],
+    );
+    const rows = matchAmazonTransactions(
+      [
+        transaction('gift', { amount: 1298, date: '2026-12-09' }),
+        transaction('order-day', { amount: 2215 }),
+        transaction('day-4', { amount: 2215, date: '2026-12-13' }),
+        transaction('day-3', { amount: 2215, date: '2026-12-06' }),
+      ],
+      data,
+      emptyNotes,
+    );
+    expect(rows.map(row => row.status)).toEqual([
+      'unmatched',
+      'unmatched',
+      'unmatched',
+      'matched',
+    ]);
+    expect(summarizeAmazonExport(data)).toEqual({
+      positiveOrders: 1,
+      excludedGiftRefunds: 1,
+    });
+  });
+
+  it('holds unknown destinations, duplicate-looking refunds and competing deposits for review', () => {
+    const rows = matchAmazonTransactions(
+      [
+        transaction('unknown', { amount: 1298, date: '2026-12-09' }),
+        transaction('duplicates', { amount: 2000, date: '2026-12-09' }),
+        transaction('credit1', { amount: 3000, date: '2026-12-09' }),
+        transaction('credit2', { amount: 3000, date: '2026-12-10' }),
+      ],
+      amazonExport(
+        [],
+        [
+          refund({ destination: 'OriginalPaymentMethod' }),
+          refund({ amount: '20' }),
+          refund({ amount: '20.00' }),
+          refund({ amount: '30.00' }),
+        ],
+      ),
+      emptyNotes,
+    );
+    expect(rows.map(row => row.status)).toEqual(Array(4).fill('needs-review'));
+    expect(rows.map(row => row.reason)).toEqual([
+      'unknown-refund-destination',
+      'duplicate-refund',
+      'refund-conflict',
+      'refund-conflict',
+    ]);
+    expect(rows[1].options).toHaveLength(1);
+  });
+
+  it('stops when the number of equally eligible combinations is excessive', () => {
+    expect(() =>
+      matchAmazonTransactions(
+        Array.from({ length: 501 }, (_, i) => transaction(`transaction-${i}`)),
+        amazonExport(
+          Array.from({ length: 501 }, (_, i) =>
+            item({ orderId: `order-${i}` }),
+          ),
+        ),
+        emptyNotes,
+      ),
+    ).toThrow('Too many Amazon match candidates');
+  });
+});

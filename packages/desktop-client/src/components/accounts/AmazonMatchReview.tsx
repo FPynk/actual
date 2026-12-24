@@ -1,0 +1,550 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+
+import { Button } from '@actual-app/components/button';
+import { theme } from '@actual-app/components/theme';
+import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
+
+import { FinancialText } from '#components/FinancialText';
+
+import type { AmazonReviewRow } from './amazon-matcher';
+
+export type AmazonReviewSelection = {
+  selectedIds: readonly string[];
+  hiddenCount: number;
+};
+
+type AmazonMatchReviewProps = {
+  rows: readonly AmazonReviewRow[];
+  onSelectionChange?: (selection: AmazonReviewSelection) => void;
+  onAttachSelected?: (selection: AmazonReviewSelection) => void;
+};
+
+type Filter = AmazonReviewRow['status'] | 'all';
+type SortField = 'date' | 'payee' | 'amount' | 'status';
+
+const cell: CSSProperties = {
+  padding: '8px 10px',
+  borderBottom: `1px solid ${theme.tableBorder}`,
+  verticalAlign: 'top',
+  textAlign: 'start',
+};
+const header: CSSProperties = {
+  ...cell,
+  backgroundColor: theme.tableHeaderBackground,
+  color: theme.tableHeaderText,
+  position: 'sticky',
+  top: 0,
+  zIndex: 1,
+};
+const controls: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 8,
+};
+
+export function AmazonMatchReview({
+  rows,
+  onSelectionChange,
+  onAttachSelected,
+}: AmazonMatchReviewProps) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage;
+  const [filter, setFilter] = useState<Filter>('matched');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<{ field: SortField; descending: boolean }>({
+    field: 'date',
+    descending: true,
+  });
+  const [deselected, setDeselected] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const filters: [Filter, string][] = [
+    ['all', t('All')],
+    ['matched', t('Matched')],
+    ['needs-review', t('Needs review')],
+    ['unmatched', t('Unmatched')],
+    ['previously-attached', t('Previously attached')],
+  ];
+  const statusLabels = {
+    matched: t('Matched'),
+    'needs-review': t('Needs review'),
+    unmatched: t('Unmatched'),
+    'previously-attached': t('Already attached'),
+  };
+  const counts: Record<Filter, number> = {
+    all: rows.length,
+    matched: 0,
+    'needs-review': 0,
+    unmatched: 0,
+    'previously-attached': 0,
+  };
+  for (const row of rows) {
+    counts[row.status]++;
+  }
+
+  const query = search.trim().toLocaleLowerCase(locale);
+  const visibleRows = rows.filter(
+    row =>
+      (filter === 'all' || row.status === filter) &&
+      matchesSearch(row, query, locale),
+  );
+  const sortedRows = [...visibleRows].sort((left, right) => {
+    let difference: number;
+    switch (sort.field) {
+      case 'amount':
+        difference = left.amount - right.amount;
+        break;
+      case 'payee':
+        difference =
+          left.payee.localeCompare(right.payee, locale) ||
+          left.account.localeCompare(right.account, locale);
+        break;
+      case 'status':
+        difference = statusLabels[left.status].localeCompare(
+          statusLabels[right.status],
+          locale,
+        );
+        break;
+      default:
+        difference = left.date.localeCompare(right.date);
+        break;
+    }
+    return sort.descending ? -difference : difference;
+  });
+
+  const selectedIds = useMemo(
+    () =>
+      rows
+        .filter(row => canSelect(row) && !deselected.has(row.id))
+        .map(row => row.id),
+    [rows, deselected],
+  );
+  const selectedHere = visibleRows.filter(
+    row => canSelect(row) && !deselected.has(row.id),
+  ).length;
+  const hiddenCount = selectedIds.length - selectedHere;
+  const selection = useMemo(
+    () => ({ selectedIds, hiddenCount }),
+    [selectedIds, hiddenCount],
+  );
+  useEffect(() => {
+    onSelectionChange?.(selection);
+  }, [onSelectionChange, selection]);
+
+  function sortColumn(field: SortField, label: string) {
+    const isSorted = sort.field === field;
+    return (
+      <th
+        scope="col"
+        style={header}
+        aria-sort={
+          isSorted ? (sort.descending ? 'descending' : 'ascending') : undefined
+        }
+      >
+        <Button
+          variant="bare"
+          onPress={() =>
+            setSort({ field, descending: isSorted && !sort.descending })
+          }
+        >
+          {label}{' '}
+          {isSorted && (
+            <span aria-hidden="true">{sort.descending ? '↓' : '↑'}</span>
+          )}
+        </Button>
+      </th>
+    );
+  }
+
+  return (
+    <section
+      aria-label={t('Amazon match results')}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        flex: 1,
+        width: '100%',
+        minWidth: 0,
+        minHeight: 0,
+      }}
+    >
+      <input
+        type="search"
+        aria-label={t('Search Amazon match results')}
+        placeholder={t('Search payee, product, order ID or amount')}
+        value={search}
+        onChange={event => setSearch(event.currentTarget.value)}
+        style={{
+          width: 'min(100%, 420px)',
+          padding: '8px 10px',
+          boxSizing: 'border-box',
+          color: theme.tableText,
+          backgroundColor: theme.tableHeaderBackground,
+          border: `1px solid ${theme.tableBorder}`,
+          borderRadius: 4,
+        }}
+      />
+      <fieldset
+        aria-label={t('Match status filters')}
+        style={{
+          ...controls,
+          flexShrink: 0,
+          border: 0,
+          margin: 0,
+          padding: '8px 0',
+          minWidth: 0,
+        }}
+      >
+        {filters.map(([key, label]) => (
+          <Button
+            key={key}
+            variant={filter === key ? 'primary' : 'normal'}
+            aria-pressed={filter === key}
+            onPress={() => setFilter(key)}
+          >
+            {label} {counts[key]}
+          </Button>
+        ))}
+      </fieldset>
+      <section
+        aria-label={t('Review transactions')}
+        style={{
+          overflow: 'auto',
+          maxHeight: '56vh',
+          minHeight: 0,
+          border: `1px solid ${theme.tableBorder}`,
+          borderRadius: 4,
+        }}
+      >
+        <table
+          style={{
+            width: '100%',
+            minWidth: 620,
+            borderSpacing: 0,
+            tableLayout: 'fixed',
+            color: theme.tableText,
+          }}
+        >
+          <colgroup>
+            <col style={{ width: 40 }} />
+            <col style={{ width: 124 }} />
+            <col style={{ width: '21%' }} />
+            <col style={{ width: 114 }} />
+            <col />
+            <col style={{ width: 126 }} />
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col" style={header} aria-label={t('Selection')} />
+              {sortColumn('date', t('Date'))}
+              {sortColumn('payee', t('Payee / Account'))}
+              {sortColumn('amount', t('Amount'))}
+              <th scope="col" style={header}>
+                <Trans>Amazon items</Trans>
+              </th>
+              {sortColumn('status', t('Status'))}
+            </tr>
+          </thead>
+          <tbody>
+            {sortedRows.map(row => {
+              const isExpanded = expanded.has(row.id);
+              const isConflict =
+                row.status === 'needs-review' && row.options.length > 1;
+              return (
+                <tr key={row.id}>
+                  <td style={cell}>
+                    {canSelect(row) && (
+                      <input
+                        type="checkbox"
+                        aria-label={t(
+                          'Select {{payee}} transaction on {{date}}',
+                          { payee: row.payee, date: row.date },
+                        )}
+                        checked={!deselected.has(row.id)}
+                        onChange={() =>
+                          setDeselected(values => toggleId(values, row.id))
+                        }
+                      />
+                    )}
+                  </td>
+                  <td style={cell}>
+                    <time dateTime={row.date}>{row.date}</time>
+                  </td>
+                  <td style={{ ...cell, overflowWrap: 'anywhere' }}>
+                    {row.payee}
+                    <div style={{ color: theme.tableTextSubdued }}>
+                      {row.account}
+                    </div>
+                  </td>
+                  <td style={cell}>
+                    <FinancialText as="span">
+                      {formatAmount(row.amount, row.currency, locale)}
+                    </FinancialText>
+                  </td>
+                  <td style={cell}>
+                    <AmazonReviewItems
+                      row={row}
+                      isExpanded={isExpanded}
+                      isConflict={isConflict}
+                      onToggle={() =>
+                        setExpanded(values => toggleId(values, row.id))
+                      }
+                    />
+                  </td>
+                  <td style={cell}>
+                    {isConflict ? t('Conflict') : statusLabels[row.status]}
+                  </td>
+                </tr>
+              );
+            })}
+            {sortedRows.length === 0 && (
+              <tr>
+                <td colSpan={6} style={{ ...cell, padding: 20 }}>
+                  {query
+                    ? t('No transactions match your search.')
+                    : t('No transactions in this view.')}
+                  {query && (
+                    <Button
+                      variant="bare"
+                      style={{ marginInlineStart: 8 }}
+                      onPress={() => setSearch('')}
+                    >
+                      <Trans>Clear search</Trans>
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </section>
+      <footer
+        style={{
+          ...controls,
+          flexShrink: 0,
+          marginTop: 'auto',
+          paddingBlock: 12,
+        }}
+      >
+        <output style={{ flex: '1 1 280px' }}>
+          <strong>
+            {t('{{count}} selected', { count: selectedIds.length })}
+          </strong>
+          {' · '}
+          {t('{{count}} selected here', { count: selectedHere })}
+          {' · '}
+          {t('{{count}} hidden by filters', { count: hiddenCount })}
+        </output>
+        {deselected.size > 0 && (
+          <Button variant="bare" onPress={() => setDeselected(new Set())}>
+            <Trans>Select all</Trans>
+          </Button>
+        )}
+        <Button
+          variant="bare"
+          isDisabled={!selectedIds.length}
+          onPress={() =>
+            setDeselected(values => new Set([...values, ...selectedIds]))
+          }
+        >
+          <Trans>Deselect all</Trans>
+        </Button>
+        <Button
+          variant="primary"
+          isDisabled={!selectedIds.length || !onAttachSelected}
+          onPress={() => onAttachSelected?.(selection)}
+        >
+          {t('Attach selected ({{count}})', { count: selectedIds.length })}
+        </Button>
+        {!onAttachSelected && (
+          <div style={{ flexBasis: '100%', color: theme.tableTextSubdued }}>
+            <Trans>
+              Attachment saving is not available yet. No transactions have been
+              changed.
+            </Trans>
+          </div>
+        )}
+      </footer>
+    </section>
+  );
+}
+
+function AmazonReviewItems({
+  row,
+  isExpanded,
+  isConflict,
+  onToggle,
+}: {
+  row: AmazonReviewRow;
+  isExpanded: boolean;
+  isConflict: boolean;
+  onToggle: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const firstOption = row.options[0];
+  const reason = row.reason;
+  const explanations = {
+    'purchase-conflict': t(
+      'More than one purchase could match this transaction.',
+    ),
+    'purchase-date-tie': t(
+      'Multiple transactions are equally close to this order.',
+    ),
+    'refund-conflict': t('Multiple refunds or deposits qualify.'),
+    'duplicate-refund': t('The Amazon export lists duplicate refunds.'),
+    'unknown-refund-destination': t(
+      'The Amazon export does not identify the refund destination.',
+    ),
+    'no-eligible-purchase': t('No exact purchase match within 3 days.'),
+    'no-eligible-refund': t('No qualifying Amazon refund.'),
+    'zero-amount': t('A zero-amount transaction cannot be matched.'),
+  };
+  const explanation = reason ? explanations[reason] : undefined;
+
+  if (!firstOption) {
+    if (row.status === 'previously-attached') {
+      return <Trans>Transaction notes already contain Amazon details.</Trans>;
+    }
+    return (
+      <span>{explanation ?? t('No qualifying Amazon order or refund.')}</span>
+    );
+  }
+  const showingAlternatives = isConflict;
+  const isRefund = firstOption.kind === 'refund';
+  return (
+    <>
+      {explanation && (
+        <div style={{ color: theme.tableTextSubdued }}>{explanation}</div>
+      )}
+      {!isExpanded &&
+        showingAlternatives &&
+        t('{{count}} possible matches', { count: row.options.length })}
+      {!isExpanded && !showingAlternatives && (
+        <>
+          {isRefund && (
+            <strong>
+              {firstOption.products.length > 0 ? (
+                <Trans>Refund · Original order items</Trans>
+              ) : (
+                <Trans>Refund</Trans>
+              )}
+            </strong>
+          )}
+          <ProductNames products={firstOption.products} expanded={false} />
+        </>
+      )}
+      {isExpanded &&
+        row.options.map(option => (
+          <div
+            key={`${option.kind}:${option.orderId}:${option.date}:${option.amount}`}
+            style={{ marginBlock: 6, overflowWrap: 'anywhere' }}
+          >
+            <div style={{ color: theme.tableTextSubdued }}>
+              {option.kind === 'refund' ? t('Refund') : t('Order')}{' '}
+              {option.orderId}
+              {' · '}
+              <time dateTime={option.date}>{option.date}</time>
+              {' · '}
+              <FinancialText as="span">
+                {formatAmount(
+                  option.amount,
+                  row.currency,
+                  i18n.resolvedLanguage,
+                )}
+              </FinancialText>
+            </div>
+            {option.kind === 'refund' && option.products.length > 0 && (
+              <strong>
+                <Trans>Original order items</Trans>
+              </strong>
+            )}
+            <ProductNames products={option.products} expanded />
+          </div>
+        ))}
+      <Button variant="bare" aria-expanded={isExpanded} onPress={onToggle}>
+        {showingAlternatives
+          ? isExpanded
+            ? t('Hide options')
+            : t('Review options')
+          : isExpanded
+            ? t('Hide details')
+            : isRefund
+              ? t('View refund details')
+              : t('View order details')}
+      </Button>
+    </>
+  );
+}
+
+function ProductNames({
+  products,
+  expanded,
+}: {
+  products: readonly string[];
+  expanded: boolean;
+}) {
+  return (
+    <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+      {products.map((product, index) => (
+        <li
+          key={`${index}:${product}`}
+          style={
+            expanded
+              ? { overflowWrap: 'anywhere' }
+              : {
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }
+          }
+        >
+          {product}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function canSelect(row: AmazonReviewRow) {
+  return row.status === 'matched' && row.options.length === 1;
+}
+
+function toggleId(ids: ReadonlySet<string>, id: string) {
+  const next = new Set(ids);
+  if (!next.delete(id)) next.add(id);
+  return next;
+}
+
+function formatAmount(amount: number, currency: string, locale?: string) {
+  const decimalPlaces = getDecimalPlaces(currency);
+  const options: Intl.NumberFormatOptions = {
+    minimumFractionDigits: decimalPlaces,
+    maximumFractionDigits: decimalPlaces,
+  };
+  if (/^[A-Za-z]{3}$/.test(currency)) {
+    options.style = 'currency';
+    options.currency = currency;
+  }
+  return new Intl.NumberFormat(locale, options).format(
+    amount / 10 ** decimalPlaces,
+  );
+}
+
+function matchesSearch(row: AmazonReviewRow, query: string, locale?: string) {
+  if (!query) return true;
+  return [
+    row.payee,
+    row.account,
+    row.date,
+    formatAmount(row.amount, row.currency, locale),
+    (row.amount / 10 ** getDecimalPlaces(row.currency)).toString(),
+    ...row.options.flatMap(option => [option.orderId, ...option.products]),
+  ].some(value => value.toLocaleLowerCase(locale).includes(query));
+}
