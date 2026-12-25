@@ -538,21 +538,17 @@ export function AmazonMatchReview({
                       orderId: option.orderId,
                       refundAmount: format(option.amount),
                       originalItems: option.products,
+                      identity: {
+                        date: option.refundDate!,
+                        currency: option.currency!,
+                        amount: option.amount,
+                      },
                     };
               return [
                 {
                   snapshot: row.snapshot,
                   details,
                   replace: row.status === 'previously-attached',
-                  ...(option.kind === 'refund'
-                    ? {
-                        refundIdentity: {
-                          date: option.date,
-                          currency: row.currency,
-                          amount: option.amount,
-                        },
-                      }
-                    : {}),
                 },
               ];
             });
@@ -597,6 +593,12 @@ function AmazonReviewItems({
     ),
     'refund-conflict': t('Multiple refunds or deposits qualify.'),
     'duplicate-refund': t('The Amazon export lists duplicate refunds.'),
+    'already-attached-refund': t(
+      'This refund is already attached to another transaction.',
+    ),
+    'unidentified-refund': t(
+      'An older refund for this order lacks date or currency details. Review its existing Notes before matching.',
+    ),
     'unknown-refund-destination': t(
       'The Amazon export does not identify the refund destination.',
     ),
@@ -645,14 +647,16 @@ function AmazonReviewItems({
       {isExpanded &&
         row.options.map(option => (
           <div
-            key={`${option.kind}:${option.orderId}:${option.date}:${option.amount}`}
+            key={optionKey(option)}
             style={{ marginBlock: 6, overflowWrap: 'anywhere' }}
           >
             <div style={{ color: theme.tableTextSubdued }}>
               {option.kind === 'refund' ? t('Refund') : t('Order')}{' '}
               {option.orderId}
               {' · '}
-              <time dateTime={option.date}>{option.date}</time>
+              <time dateTime={option.refundDate ?? option.date}>
+                {option.refundDate ?? option.date}
+              </time>
               {' · '}
               <FinancialText as="span">
                 {formatAmount(
@@ -721,7 +725,7 @@ function canSelect(row: AmazonReviewRow) {
 function optionKey(option: AmazonReviewOption) {
   return option.kind === 'purchase'
     ? `purchase:${option.orderId}`
-    : `refund:${option.orderId}:${option.date}:${option.amount}:${option.currency ?? ''}`;
+    : `refund:${option.orderId}:${option.refundDate ?? option.date}:${option.amount}:${option.currency ?? ''}`;
 }
 
 function toggleId(ids: ReadonlySet<string>, id: string) {

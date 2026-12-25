@@ -360,9 +360,9 @@ test('rejects duplicate refund identity in one batch', async () => {
       orderId: 'order',
       refundAmount: '$5.00',
       originalItems: ['Item'],
+      identity: { date: '2026-12-01', currency: 'USD', amount: 500 },
     },
     replace: false,
-    refundIdentity: { date: '2026-12-01', currency: 'USD', amount: 500 },
   });
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
@@ -371,4 +371,116 @@ test('rejects duplicate refund identity in one batch', async () => {
     }),
   ).toEqual({ status: 'conflict' });
   expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test('prevents a refund being attached to another account across reviews and redo', async () => {
+  await db.insertAccount({ id: 'other', name: 'Other' });
+  await runMutator(async () => {
+    await db.updateTransaction({ id: 'one', amount: 500 });
+    await db.updateTransaction({ id: 'two', amount: 500, account: 'other' });
+  });
+  const refund = (id: string, account: string) => ({
+    snapshot: { ...selection(id, 'order').snapshot, amount: 500, account },
+    details: {
+      kind: 'refund' as const,
+      orderId: 'order',
+      refundAmount: '$5.00',
+      originalItems: ['Item'],
+      identity: { date: '2026-12-01', currency: 'USD', amount: 500 },
+    },
+    replace: false,
+  });
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      selections: [refund('one', 'checking')],
+    }),
+  ).toEqual({ status: 'applied', count: 1 });
+  expect((await db.getTransaction('one')).notes).toContain(
+    'Refund date: 2026-12-01\nRefund amount: USD 5.00',
+  );
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token: 'another-batch-token',
+      selections: [refund('two', 'other')],
+    }),
+  ).toEqual({ status: 'conflict' });
+  await runMutator(() => undo());
+  await runMutator(() =>
+    db.updateTransaction({
+      id: 'two',
+      notes:
+        '[Amazon Refund: order]\nRefund date: 2026-12-01\nRefund amount: USD 5.00\n[/Amazon]',
+    }),
+  );
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test('allows distinct refund dates for one order, but blocks legacy unknown identities', async () => {
+  await runMutator(async () => {
+    await db.updateTransaction({ id: 'one', amount: 500 });
+    await db.updateTransaction({
+      id: 'two',
+      amount: 500,
+      notes:
+        '[Amazon Refund: order]\nRefund date: 2026-12-02\nRefund amount: USD 5.00\n[/Amazon]',
+    });
+  });
+  const refund = {
+    snapshot: { ...selection('one', 'order').snapshot, amount: 500 },
+    details: {
+      kind: 'refund' as const,
+      orderId: 'order',
+      refundAmount: '$5.00',
+      originalItems: ['Item'],
+      identity: { date: '2026-12-01', currency: 'USD', amount: 500 },
+    },
+    replace: false,
+  };
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      selections: [refund],
+    }),
+  ).toEqual({ status: 'applied', count: 1 });
+  await runMutator(() => undo());
+  await runMutator(() =>
+    db.updateTransaction({
+      id: 'two',
+      notes: '[Amazon Refund: order]\nRefund amount: $5.00\n[/Amazon]',
+    }),
+  );
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      selections: [refund],
+    }),
+  ).toEqual({ status: 'conflict' });
+});
+
+test('does not replace an attached refund with a different refund from the same order', async () => {
+  const notes =
+    '[Amazon Refund: order]\nRefund date: 2026-12-02\nRefund amount: USD 5.00\n[/Amazon]';
+  await runMutator(() =>
+    db.updateTransaction({ id: 'one', amount: 500, notes }),
+  );
+  const refund = {
+    snapshot: { ...selection('one', 'order').snapshot, amount: 500, notes },
+    details: {
+      kind: 'refund' as const,
+      orderId: 'order',
+      refundAmount: '$5.00',
+      originalItems: ['Item'],
+      identity: { date: '2026-12-01', currency: 'USD', amount: 500 },
+    },
+    replace: true,
+  };
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      selections: [refund],
+    }),
+  ).toEqual({ status: 'conflict' });
+  expect((await db.getTransaction('one')).notes).toBe(notes);
 });

@@ -371,6 +371,11 @@ test.describe('Accounts', () => {
         row.notes?.includes('[Amazon '),
       ),
     ).toHaveLength(4);
+    const refundNotes = (await readFixtureTransactions()).find(
+      row => row.amount === 500,
+    )?.notes;
+    expect(refundNotes).toContain('Refund date: 2026-12-01');
+    expect(refundNotes).toContain('Refund amount: USD 5.00');
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect(page.getByText('Amazon attachments undone.')).toBeVisible();
     expect(await readFixtureTransactions()).toEqual(beforeReview);

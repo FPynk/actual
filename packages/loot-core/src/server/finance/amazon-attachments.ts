@@ -2,8 +2,11 @@ import * as db from '#server/db';
 import { batchMessages } from '#server/sync';
 import { withUndo } from '#server/undo';
 import {
+  amazonRefundKey,
   buildAmazonNotesIndex,
   findAmazonPurchaseConflicts,
+  findAmazonRefundConflicts,
+  isValidAmazonRefundIdentity,
   parseAmazonNotes,
   planAmazonNoteUpdate,
 } from '#shared/amazon-notes';
@@ -27,7 +30,16 @@ export async function applyAmazonAttachments({
     return { status: 'invalid' as const };
   }
   const ids = new Set<string>();
-  const refunds = new Set<string>();
+  const refunds: Array<{
+    transactionId: string;
+    orderId: string;
+    identity: NonNullable<
+      Extract<
+        AmazonAttachmentSelection['details'],
+        { kind: 'refund' }
+      >['identity']
+    >;
+  }> = [];
   for (const selection of selections) {
     const { snapshot, details, replace } = selection ?? {};
     if (
@@ -71,23 +83,19 @@ export async function applyAmazonAttachments({
       ) {
         return { status: 'invalid' as const };
       }
-      const identity = selection.refundIdentity;
+      const identity = details.identity;
       if (
         !identity ||
-        typeof identity.date !== 'string' ||
-        typeof identity.currency !== 'string' ||
+        !isValidAmazonRefundIdentity(identity) ||
         identity.amount !== snapshot.amount
       ) {
         return { status: 'invalid' as const };
       }
-      const refundKey = JSON.stringify([
-        details.orderId,
-        identity.date,
-        identity.currency.toUpperCase(),
-        identity.amount,
-      ]);
-      if (refunds.has(refundKey)) return { status: 'conflict' as const };
-      refunds.add(refundKey);
+      refunds.push({
+        transactionId: snapshot.id,
+        orderId: details.orderId,
+        identity,
+      });
     } else {
       return { status: 'invalid' as const };
     }
@@ -105,7 +113,9 @@ export async function applyAmazonAttachments({
       orderId: details.orderId,
     })),
   );
-  if (conflicts.size) return { status: 'conflict' as const };
+  if (conflicts.size || findAmazonRefundConflicts(index, refunds).size) {
+    return { status: 'conflict' as const };
+  }
   const updates: { id: string; notes: string }[] = [];
   for (const { snapshot, details, replace } of selections) {
     const current = await db.getTransaction(snapshot.id);
@@ -132,7 +142,14 @@ export async function applyAmazonAttachments({
       replace &&
       (existingBlock.status !== 'attached' ||
         existingBlock.block.kind !== details.kind ||
-        existingBlock.block.orderId !== details.orderId)
+        existingBlock.block.orderId !== details.orderId ||
+        (details.kind === 'refund' &&
+          (!existingBlock.block.refundIdentity ||
+            !details.identity ||
+            amazonRefundKey(
+              details.orderId,
+              existingBlock.block.refundIdentity,
+            ) !== amazonRefundKey(details.orderId, details.identity))))
     ) {
       return { status: 'conflict' as const };
     }

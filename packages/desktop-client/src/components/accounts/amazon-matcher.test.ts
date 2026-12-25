@@ -1,3 +1,4 @@
+import { buildAmazonNotesIndex } from '@actual-app/core/shared/amazon-notes';
 import { describe, expect, it } from 'vitest';
 
 import type { AmazonExport } from './amazon-export';
@@ -240,6 +241,65 @@ describe('matchAmazonTransactions', () => {
       kind: 'refund',
       products: ['Water pitcher'],
     });
+  });
+
+  it('does not suggest an already attached refund across time zones or accounts', () => {
+    const data = amazonExport([], [refund({ date: '2026-12-10T01:00:00Z' })]);
+    const notes =
+      '[Amazon Refund: order-1]\nRefund date: 2026-12-10\nRefund amount: USD 12.98\n[/Amazon]';
+    const index = buildAmazonNotesIndex([{ id: 'other-account', notes }]);
+    for (const timeZone of ['UTC', 'America/Chicago']) {
+      const [row] = matchAmazonTransactions(
+        [transaction('credit', { amount: 1298, date: '2026-12-10' })],
+        data,
+        index,
+        timeZone,
+      );
+      expect(row.status).toBe('unmatched');
+      const [available] = matchAmazonTransactions(
+        [transaction('credit', { amount: 1298, date: '2026-12-10' })],
+        data,
+        emptyNotes,
+        timeZone,
+      );
+      expect(available.options[0].refundDate).toBe('2026-12-10');
+    }
+  });
+
+  it('does not suggest refunds for an order with a legacy unidentifiable refund', () => {
+    const index = buildAmazonNotesIndex([
+      {
+        id: 'old',
+        notes: '[Amazon Refund: order-1]\nRefund amount: $12.98\n[/Amazon]',
+      },
+    ]);
+    const [row] = matchAmazonTransactions(
+      [transaction('credit', { amount: 1298, date: '2026-12-09' })],
+      amazonExport([], [refund()]),
+      index,
+    );
+    expect(row.status).toBe('unmatched');
+  });
+
+  it('keeps distinct export refund dates even when both fall on the same local day', () => {
+    const data = amazonExport(
+      [],
+      [
+        refund({ date: '2026-12-09T20:00:00Z' }),
+        refund({ date: '2026-12-10T01:00:00Z' }),
+      ],
+    );
+    const [row] = matchAmazonTransactions(
+      [transaction('credit', { amount: 1298, date: '2026-12-09' })],
+      data,
+      emptyNotes,
+      'America/Chicago',
+    );
+    expect(row.reason).toBe('refund-conflict');
+    expect(row.options.map(option => option.refundDate)).toEqual([
+      '2026-12-09',
+      '2026-12-10',
+    ]);
   });
 
   it('excludes gift refunds and only compares deposits against the refund date', () => {

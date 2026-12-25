@@ -1,3 +1,11 @@
+import { getCurrency, getDecimalPlaces } from './currencies';
+
+export type AmazonRefundIdentity = {
+  date: string;
+  currency: string;
+  amount: number;
+};
+
 export type AmazonNoteDetails =
   | {
       kind: 'purchase';
@@ -9,6 +17,7 @@ export type AmazonNoteDetails =
       orderId: string;
       refundAmount: string;
       originalItems: readonly string[];
+      identity?: AmazonRefundIdentity;
     };
 
 export type AmazonAttachmentSnapshot = {
@@ -25,13 +34,13 @@ export type AmazonAttachmentSelection = {
   snapshot: AmazonAttachmentSnapshot;
   details: AmazonNoteDetails;
   replace: boolean;
-  refundIdentity?: { date: string; currency: string; amount: number };
 };
 
 type AmazonNoteBlock = Pick<AmazonNoteDetails, 'kind' | 'orderId'> & {
   start: number;
   end: number;
   text: string;
+  refundIdentity?: AmazonRefundIdentity;
 };
 
 type AmazonNotesParseResult =
@@ -44,6 +53,8 @@ type AmazonNoteUpdate =
 
 type AmazonNotesIndex = {
   purchaseOwners: ReadonlyMap<string, ReadonlySet<string>>;
+  refundOwners: ReadonlyMap<string, ReadonlySet<string>>;
+  unresolvedRefundOrderIds: ReadonlySet<string>;
   attachedTransactionIds: ReadonlySet<string>;
   notesByTransaction: ReadonlyMap<string, string>;
 };
@@ -60,10 +71,74 @@ const openingMarker =
   /^\[Amazon (Order|Refund): ([A-Za-z0-9][A-Za-z0-9_-]*)\]$/;
 const closingMarker = '[/Amazon]';
 
+export function isValidAmazonRefundIdentity(
+  identity: AmazonRefundIdentity,
+): boolean {
+  if (
+    !identity ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(identity.date) ||
+    !/^[A-Z]{3}$/.test(identity.currency) ||
+    getCurrency(identity.currency).code !== identity.currency ||
+    !Number.isSafeInteger(identity.amount) ||
+    identity.amount <= 0
+  ) {
+    return false;
+  }
+  const parsed = Date.parse(`${identity.date}T00:00:00Z`);
+  return (
+    Number.isFinite(parsed) &&
+    new Date(parsed).toISOString().slice(0, 10) === identity.date
+  );
+}
+
+export function amazonRefundKey(
+  orderId: string,
+  identity: AmazonRefundIdentity,
+): string {
+  return JSON.stringify([
+    orderId,
+    identity.date,
+    identity.currency,
+    identity.amount,
+  ]);
+}
+
+function refundAmountText(identity: AmazonRefundIdentity) {
+  const places = getDecimalPlaces(identity.currency);
+  const digits = String(identity.amount).padStart(places + 1, '0');
+  return places
+    ? `${digits.slice(0, -places)}.${digits.slice(-places)}`
+    : digits;
+}
+
+function parseRefundIdentity(text: string): AmazonRefundIdentity | undefined {
+  const lines = text.split(/\r\n?|\n/);
+  if (
+    lines.slice(3).some(line => /^Refund (?:date|amount):/i.test(line.trim()))
+  ) {
+    return undefined;
+  }
+  const date = /^Refund date: (\d{4}-\d{2}-\d{2})$/.exec(lines[1] ?? '')?.[1];
+  const amountMatch = /^Refund amount: ([A-Z]{3}) (\d+)(?:\.(\d+))?$/.exec(
+    lines[2] ?? '',
+  );
+  if (!date || !amountMatch) return undefined;
+  const currency = amountMatch[1];
+  const places = getDecimalPlaces(currency);
+  if ((amountMatch[3]?.length ?? 0) !== places) return undefined;
+  const identity = {
+    date,
+    currency,
+    amount: Number(amountMatch[2] + (amountMatch[3] ?? '')),
+  };
+  return isValidAmazonRefundIdentity(identity) ? identity : undefined;
+}
+
 function scanAmazonNoteMarkers(notes: string) {
   const openers: { line: string; start: number }[] = [];
   const closers: { line: string; start: number }[] = [];
   const purchaseOrderIds = new Set<string>();
+  const refundOrderIds = new Set<string>();
 
   for (const match of notes.matchAll(/[^\r\n]+/g)) {
     const line = match[0];
@@ -74,11 +149,15 @@ function scanAmazonNoteMarkers(notes: string) {
         /^\[Amazon[ \t]+Order[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[\] \t])/i,
       )?.[1];
       if (orderId) purchaseOrderIds.add(orderId);
+      const refundOrderId = trimmed.match(
+        /^\[Amazon[ \t]+Refund[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[\] \t])/i,
+      )?.[1];
+      if (refundOrderId) refundOrderIds.add(refundOrderId);
     } else if (/^\[\/Amazon(?=$|[\] \t])/i.test(trimmed)) {
       closers.push({ line, start: match.index });
     }
   }
-  return { openers, closers, purchaseOrderIds };
+  return { openers, closers, purchaseOrderIds, refundOrderIds };
 }
 
 export function parseAmazonNotes(
@@ -101,6 +180,7 @@ export function parseAmazonNotes(
     return { status: 'malformed' };
   }
   const end = closer.start + closingMarker.length;
+  const blockText = text.slice(opener.start, end);
   return {
     status: 'attached',
     block: {
@@ -108,7 +188,10 @@ export function parseAmazonNotes(
       orderId: parsed[2],
       start: opener.start,
       end,
-      text: text.slice(opener.start, end),
+      text: blockText,
+      ...(parsed[1] === 'Refund'
+        ? { refundIdentity: parseRefundIdentity(blockText) }
+        : {}),
     },
   };
 }
@@ -154,13 +237,22 @@ export function formatAmazonNoteBlock(
   }
   if (
     !isSingleLineAmount(details.refundAmount) ||
+    (details.identity && !isValidAmazonRefundIdentity(details.identity)) ||
     details.originalItems.some(item => !item.trim())
   ) {
     return null;
   }
   return [
     '[Amazon Refund: ' + details.orderId + ']',
-    'Refund amount: ' + details.refundAmount,
+    ...(details.identity
+      ? [
+          'Refund date: ' + details.identity.date,
+          'Refund amount: ' +
+            details.identity.currency +
+            ' ' +
+            refundAmountText(details.identity),
+        ]
+      : ['Refund amount: ' + details.refundAmount]),
     ...(details.originalItems.length
       ? [
           'Original order items:',
@@ -219,11 +311,14 @@ export function buildAmazonNotesIndex(
   rows: readonly { id: string; notes?: string | null }[],
 ): AmazonNotesIndex {
   const purchaseOwners = new Map<string, Set<string>>();
+  const refundOwners = new Map<string, Set<string>>();
+  const unresolvedRefundOrderIds = new Set<string>();
   const attachedTransactionIds = new Set<string>();
   const notesByTransaction = new Map<string, string>();
   for (const { id, notes } of rows) {
     if (!notes) continue;
-    const { openers, closers, purchaseOrderIds } = scanAmazonNoteMarkers(notes);
+    const { openers, closers, purchaseOrderIds, refundOrderIds } =
+      scanAmazonNoteMarkers(notes);
     if (openers.length || closers.length) {
       attachedTransactionIds.add(id);
       notesByTransaction.set(id, notes);
@@ -233,8 +328,64 @@ export function buildAmazonNotesIndex(
       owners.add(id);
       purchaseOwners.set(orderId, owners);
     }
+    const parsed = parseAmazonNotes(notes);
+    for (const orderId of refundOrderIds) {
+      if (
+        parsed.status !== 'attached' ||
+        parsed.block.kind !== 'refund' ||
+        !parsed.block.refundIdentity ||
+        parsed.block.orderId !== orderId
+      ) {
+        unresolvedRefundOrderIds.add(orderId);
+        continue;
+      }
+      const key = amazonRefundKey(orderId, parsed.block.refundIdentity);
+      const owners = refundOwners.get(key) ?? new Set<string>();
+      owners.add(id);
+      refundOwners.set(key, owners);
+    }
   }
-  return { purchaseOwners, attachedTransactionIds, notesByTransaction };
+  return {
+    purchaseOwners,
+    refundOwners,
+    unresolvedRefundOrderIds,
+    attachedTransactionIds,
+    notesByTransaction,
+  };
+}
+
+export function findAmazonRefundConflicts(
+  index: AmazonNotesIndex,
+  selections: readonly {
+    transactionId: string;
+    orderId: string;
+    identity: AmazonRefundIdentity;
+  }[],
+): ReadonlySet<string> {
+  const conflicts = new Set<string>();
+  const selectedOwners = new Map<string, string>();
+  for (const { transactionId, orderId, identity } of selections) {
+    if (
+      !isValidAmazonRefundIdentity(identity) ||
+      index.unresolvedRefundOrderIds.has(orderId)
+    ) {
+      conflicts.add(transactionId);
+      continue;
+    }
+    const key = amazonRefundKey(orderId, identity);
+    const owners = index.refundOwners.get(key);
+    if (owners && (owners.size !== 1 || !owners.has(transactionId))) {
+      conflicts.add(transactionId);
+    }
+    const previous = selectedOwners.get(key);
+    if (previous !== undefined) {
+      conflicts.add(previous);
+      conflicts.add(transactionId);
+    } else {
+      selectedOwners.set(key, transactionId);
+    }
+  }
+  return conflicts;
 }
 
 export function findAmazonPurchaseConflicts(

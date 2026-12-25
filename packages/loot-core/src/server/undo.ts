@@ -5,9 +5,13 @@ import * as connection from '#platform/server/connection';
 import {
   buildAmazonNotesIndex,
   findAmazonPurchaseConflicts,
+  findAmazonRefundConflicts,
   parseAmazonNotes,
 } from '#shared/amazon-notes';
-import type { AmazonAttachmentSelection } from '#shared/amazon-notes';
+import type {
+  AmazonAttachmentSelection,
+  AmazonRefundIdentity,
+} from '#shared/amazon-notes';
 import { getIn } from '#shared/util';
 import type { HandlerFunctions } from '#types/handlers';
 
@@ -219,6 +223,11 @@ async function amazonNotesMatch(
     kind: 'purchase';
     orderId: string;
   }> = [];
+  const refunds: Array<{
+    transactionId: string;
+    orderId: string;
+    identity: AmazonRefundIdentity;
+  }> = [];
   for (const entry of entries) {
     for (const message of entry.messages) {
       if (message.dataset !== 'transactions' || message.column !== 'notes') {
@@ -262,17 +271,26 @@ async function amazonNotesMatch(
             kind: 'purchase',
             orderId: parsed.block.orderId,
           });
+        } else {
+          const identity = parsed.block.refundIdentity;
+          if (!identity || identity.amount !== snapshot.amount) return false;
+          refunds.push({
+            transactionId: message.row,
+            orderId: parsed.block.orderId,
+            identity,
+          });
         }
       }
     }
   }
-  if (beforeApply && purchases.length) {
+  if (beforeApply && (purchases.length || refunds.length)) {
     const existing = await db.all<{ id: string; notes: string | null }>(
       'SELECT id, notes FROM v_transactions WHERE tombstone = 0',
     );
+    const index = buildAmazonNotesIndex(existing);
     if (
-      findAmazonPurchaseConflicts(buildAmazonNotesIndex(existing), purchases)
-        .size
+      findAmazonPurchaseConflicts(index, purchases).size ||
+      findAmazonRefundConflicts(index, refunds).size
     ) {
       return false;
     }

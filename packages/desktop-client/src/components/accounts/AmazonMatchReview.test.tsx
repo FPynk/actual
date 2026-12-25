@@ -187,6 +187,19 @@ test('labels refund products as original order items, not as refunded items', as
   expect(screen.getByText('Original order items')).toBeInTheDocument();
 });
 
+test('explains when a refund is already attached elsewhere', async () => {
+  const user = userEvent.setup();
+  render(
+    <AmazonMatchReview
+      rows={[{ ...rows[3], amount: 500, reason: 'already-attached-refund' }]}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  expect(
+    screen.getByText('This refund is already attached to another transaction.'),
+  ).toBeInTheDocument();
+});
+
 test('passes the entire selection only on an enabled attach press', async () => {
   const user = userEvent.setup();
   const onAttachSelected = vi.fn();

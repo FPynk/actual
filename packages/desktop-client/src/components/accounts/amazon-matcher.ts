@@ -1,7 +1,11 @@
 import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
 
 import type { AmazonExport } from './amazon-export';
-import { parseAmazonNotes, planAmazonNoteUpdate } from './amazon-notes';
+import {
+  amazonRefundKey,
+  parseAmazonNotes,
+  planAmazonNoteUpdate,
+} from './amazon-notes';
 import type { AmazonAttachmentSnapshot } from './amazon-notes';
 
 type AmazonTransaction = {
@@ -16,6 +20,8 @@ type AmazonTransaction = {
 
 type AmazonNotesLookup = {
   purchaseOwners: ReadonlyMap<string, ReadonlySet<string>>;
+  refundOwners?: ReadonlyMap<string, ReadonlySet<string>>;
+  unresolvedRefundOrderIds?: ReadonlySet<string>;
   attachedTransactionIds: ReadonlySet<string>;
   notesByTransaction?: ReadonlyMap<string, string>;
 };
@@ -25,6 +31,7 @@ export type AmazonReviewOption = {
   products: readonly string[];
   amount: number;
   date: string;
+  refundDate?: string;
   kind: 'purchase' | 'refund';
   currency?: string;
   lineTotals?: readonly string[];
@@ -47,6 +54,8 @@ export type AmazonReviewRow = AmazonTransaction & {
     | 'refund-conflict'
     | 'duplicate-refund'
     | 'unknown-refund-destination'
+    | 'already-attached-refund'
+    | 'unidentified-refund'
     | 'no-eligible-purchase'
     | 'no-eligible-refund'
     | 'zero-amount';
@@ -354,7 +363,12 @@ export function matchAmazonTransactions(
     ) {
       continue;
     }
-    const key = JSON.stringify([refund.orderId, currency, amount, day]);
+    const refundDate = refund.date.slice(0, 10);
+    const key = amazonRefundKey(refund.orderId, {
+      date: refundDate,
+      currency,
+      amount,
+    });
     const existing = refunds.get(key);
     if (existing) {
       existing.count++;
@@ -368,6 +382,7 @@ export function matchAmazonTransactions(
         orderId: refund.orderId,
         amount,
         date: isoDay(day),
+        refundDate,
         products:
           orders.get(JSON.stringify([refund.orderId, currency]))?.products ??
           [],
@@ -379,6 +394,10 @@ export function matchAmazonTransactions(
       knownBankDestination: destination === 'bank',
     });
   }
+  const unavailableRefundTransactions = new Map<
+    string,
+    'already-attached-refund' | 'unidentified-refund'
+  >();
   for (const {
     currency,
     day,
@@ -386,7 +405,24 @@ export function matchAmazonTransactions(
     count,
     knownBankDestination,
   } of refunds.values()) {
+    const unresolved = notesIndex.unresolvedRefundOrderIds?.has(option.orderId);
+    const owned = notesIndex.refundOwners?.get(
+      amazonRefundKey(option.orderId, {
+        date: option.refundDate!,
+        currency,
+        amount: option.amount,
+      }),
+    )?.size;
     const candidates = findCandidates(currency, option.amount, [day]);
+    if (unresolved || owned) {
+      for (const id of candidates.keys()) {
+        unavailableRefundTransactions.set(
+          id,
+          unresolved ? 'unidentified-refund' : 'already-attached-refund',
+        );
+      }
+      continue;
+    }
     const reason =
       count > 1
         ? 'duplicate-refund'
@@ -425,6 +461,26 @@ export function matchAmazonTransactions(
           .filter(
             candidate =>
               candidate.orderId === parsed.block.orderId &&
+              !!parsed.block.refundIdentity &&
+              !!candidate.refundDate &&
+              amazonRefundKey(candidate.orderId, {
+                date: candidate.refundDate,
+                currency: candidate.currency!,
+                amount: candidate.amount,
+              }) ===
+                amazonRefundKey(
+                  parsed.block.orderId,
+                  parsed.block.refundIdentity,
+                ) &&
+              !notesIndex.unresolvedRefundOrderIds?.has(candidate.orderId) &&
+              ![
+                ...(notesIndex.refundOwners?.get(
+                  amazonRefundKey(
+                    candidate.orderId,
+                    parsed.block.refundIdentity,
+                  ),
+                ) ?? []),
+              ].some(owner => owner !== id) &&
               candidate.currency === normalizeCurrency(currency) &&
               candidate.amount === amount &&
               Math.abs(toDay(candidate.date) - toDay(date)) <= matchWindow,
@@ -461,6 +517,11 @@ export function matchAmazonTransactions(
                 orderId: option.orderId,
                 refundAmount: formatMinorAmount(option.amount, currency),
                 originalItems: option.products,
+                identity: {
+                  date: option.refundDate!,
+                  currency: option.currency!,
+                  amount: option.amount,
+                },
               });
         const update = details && planAmazonNoteUpdate(currentNotes, details);
         const status =
@@ -501,7 +562,8 @@ export function matchAmazonTransactions(
             amount < 0
               ? 'no-eligible-purchase'
               : amount > 0
-                ? 'no-eligible-refund'
+                ? (unavailableRefundTransactions.get(id) ??
+                  'no-eligible-refund')
                 : 'zero-amount',
         };
       }
