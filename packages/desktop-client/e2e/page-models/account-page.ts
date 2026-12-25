@@ -278,6 +278,7 @@ export class AccountPage {
       await this.selectInputText(payeeInput);
       await payeeInput.pressSequentially(transaction.payee);
       await this.page.keyboard.press('Tab');
+      await payeeCell.getByText(transaction.payee, { exact: true }).waitFor();
     }
 
     if (transaction.notes) {
