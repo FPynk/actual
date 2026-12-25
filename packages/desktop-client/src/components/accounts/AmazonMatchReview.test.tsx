@@ -138,7 +138,11 @@ test('never offers selection for conflicts, unmatched, or previously attached ro
   ).toHaveTextContent('Transaction notes already contain Amazon details.');
   await user.click(screen.getByRole('button', { name: 'Review options' }));
   expect(screen.getByText('Travel adapter')).toBeInTheDocument();
-  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  expect(
+    screen
+      .getAllByRole('radio')
+      .every(option => !(option as HTMLInputElement).checked),
+  ).toBe(true);
   expect(
     screen.getByRole('button', { name: 'Attach selected (2)' }),
   ).toBeDisabled();
@@ -254,4 +258,140 @@ test('shows the full amount for a currency without fractional minor units', asyn
   expect(
     within(yenRow).getByRole('cell', { name: /^-¥1,899$/ }),
   ).toBeInTheDocument();
+});
+
+test('resolves a conflict without assigning an already selected order twice', async () => {
+  const user = userEvent.setup();
+  const onSelectionChange = vi.fn();
+  render(
+    <AmazonMatchReview rows={rows} onSelectionChange={onSelectionChange} />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  const options = screen.getAllByRole('radio');
+  expect(options[0]).toBeDisabled();
+  expect(options[1]).not.toBeChecked();
+  await user.click(options[1]);
+  expect(onSelectionChange).toHaveBeenLastCalledWith({
+    selectedIds: ['kitchen', 'charger', 'conflict'],
+    hiddenCount: 2,
+  });
+  await user.click(screen.getByRole('button', { name: 'Matched 2' }));
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  expect(screen.getAllByRole('radio')[1]).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Leave unmatched' }));
+  expect(onSelectionChange).toHaveBeenLastCalledWith({
+    selectedIds: ['kitchen', 'charger'],
+    hiddenCount: 2,
+  });
+});
+
+test('requires explicit approval for a manual amount mismatch and preserves the prior choice on cancel', async () => {
+  const user = userEvent.setup();
+  const onSelectionChange = vi.fn();
+  const manual = {
+    ...rows[3],
+    manualOptions: [
+      { ...kitchen, amount: 900 },
+      { ...charger, orderId: 'different' },
+    ],
+  };
+  render(
+    <AmazonMatchReview rows={[manual]} onSelectionChange={onSelectionChange} />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  await user.click(screen.getAllByRole('button', { name: 'Select' })[0]);
+  expect(onSelectionChange).toHaveBeenLastCalledWith({
+    selectedIds: ['unmatched'],
+    hiddenCount: 0,
+  });
+  await user.click(screen.getAllByRole('button', { name: 'Select' })[1]);
+  expect(screen.getByRole('dialog')).toHaveTextContent('Difference: $9.99');
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }),
+  );
+  expect(onSelectionChange).toHaveBeenLastCalledWith({
+    selectedIds: ['unmatched'],
+    hiddenCount: 0,
+  });
+  await user.click(screen.getAllByRole('button', { name: 'Select' })[1]);
+  await user.click(
+    screen.getByRole('button', { name: 'Use this order anyway' }),
+  );
+  expect(onSelectionChange).toHaveBeenLastCalledWith({
+    selectedIds: ['unmatched'],
+    hiddenCount: 0,
+  });
+});
+
+test('requires an explicit replacement choice and does not reselect it with Select all', async () => {
+  const user = userEvent.setup();
+  const attached = {
+    ...rows[4],
+    options: [charger],
+    attachment: {
+      status: 'different' as const,
+      current: 'Old details',
+      proposed: 'New details',
+      option: charger,
+    },
+  };
+  render(<AmazonMatchReview rows={[rows[0], attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Compare Amazon details' }),
+  );
+  expect(screen.getByText('Old details')).toBeInTheDocument();
+  expect(screen.getByText('New details')).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  expect(screen.getByRole('checkbox')).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Deselect all' }));
+  await user.click(screen.getByRole('button', { name: 'Select all' }));
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+});
+
+test('deselection clears a manual radio choice using the keyboard', async () => {
+  const user = userEvent.setup();
+  render(<AmazonMatchReview rows={[rows[2]]} />);
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  const radio = screen.getAllByRole('radio')[0];
+  radio.focus();
+  await user.keyboard(' ');
+  expect(radio).toBeChecked();
+  const checkbox = screen.getByRole('checkbox');
+  checkbox.focus();
+  await user.keyboard(' ');
+  expect(radio).not.toBeChecked();
+  expect(screen.queryByText(/Selected:/)).not.toBeInTheDocument();
+});
+
+test('requires confirmation for unknown refund destinations', async () => {
+  const user = userEvent.setup();
+  const refund = {
+    ...rows[2],
+    amount: 1899,
+    options: [
+      { ...charger, kind: 'refund' as const, unknownDestination: true },
+    ],
+  };
+  render(<AmazonMatchReview rows={[refund]} />);
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  await user.click(screen.getByRole('radio'));
+  expect(
+    screen.getByRole('dialog', { name: 'Confirm refund destination' }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('radio')).not.toBeChecked();
+  await user.click(screen.getByRole('radio'));
+  await user.click(screen.getByRole('button', { name: 'Select refund' }));
+  expect(screen.getByRole('radio')).toBeChecked();
 });

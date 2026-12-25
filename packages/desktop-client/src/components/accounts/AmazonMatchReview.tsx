@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
@@ -8,7 +8,8 @@ import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
 
 import { FinancialText } from '#components/FinancialText';
 
-import type { AmazonReviewRow } from './amazon-matcher';
+import type { AmazonReviewOption, AmazonReviewRow } from './amazon-matcher';
+import { AmazonReviewResolution } from './AmazonReviewResolution';
 
 export type AmazonReviewSelection = {
   selectedIds: readonly string[];
@@ -64,6 +65,44 @@ export function AmazonMatchReview({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [resolving, setResolving] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [choices, setChoices] = useState<
+    ReadonlyMap<string, AmazonReviewOption>
+  >(() => new Map());
+
+  function selectedOption(row: AmazonReviewRow) {
+    return choices.get(row.id) ?? (canSelect(row) ? row.options[0] : undefined);
+  }
+  const reservations = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const option = selectedOption(row);
+    if (!option || deselected.has(row.id)) continue;
+    const key = optionKey(option);
+    const owners = reservations.get(key) ?? new Set<string>();
+    owners.add(row.id);
+    reservations.set(key, owners);
+  }
+  function isReserved(option: AmazonReviewOption, transactionId: string) {
+    const owners = reservations.get(optionKey(option));
+    return Boolean(owners && (owners.size > 1 || !owners.has(transactionId)));
+  }
+  function choose(row: AmazonReviewRow, option?: AmazonReviewOption) {
+    if (option && isReserved(option, row.id)) return;
+    setChoices(previous => {
+      const next = new Map(previous);
+      if (option) next.set(row.id, option);
+      else next.delete(row.id);
+      return next;
+    });
+    setDeselected(previous => {
+      const next = new Set(previous);
+      if (option) next.delete(row.id);
+      else next.add(row.id);
+      return next;
+    });
+  }
 
   const filters: [Filter, string][] = [
     ['all', t('All')],
@@ -122,12 +161,15 @@ export function AmazonMatchReview({
   const selectedIds = useMemo(
     () =>
       rows
-        .filter(row => canSelect(row) && !deselected.has(row.id))
+        .filter(
+          row =>
+            (choices.has(row.id) || canSelect(row)) && !deselected.has(row.id),
+        )
         .map(row => row.id),
-    [rows, deselected],
+    [rows, deselected, choices],
   );
   const selectedHere = visibleRows.filter(
-    row => canSelect(row) && !deselected.has(row.id),
+    row => selectedOption(row) && !deselected.has(row.id),
   ).length;
   const hiddenCount = selectedIds.length - selectedHere;
   const selection = useMemo(
@@ -257,51 +299,128 @@ export function AmazonMatchReview({
               const isExpanded = expanded.has(row.id);
               const isConflict =
                 row.status === 'needs-review' && row.options.length > 1;
+              const canResolve =
+                row.status === 'needs-review' ||
+                (row.status === 'unmatched' && row.amount < 0) ||
+                (row.status === 'previously-attached' &&
+                  row.attachment?.status === 'different');
+              const isResolving = resolving.has(row.id);
+              const choice = choices.get(row.id);
               return (
-                <tr key={row.id}>
-                  <td style={cell}>
-                    {canSelect(row) && (
-                      <input
-                        type="checkbox"
-                        aria-label={t(
-                          'Select {{payee}} transaction on {{date}}',
-                          { payee: row.payee, date: row.date },
-                        )}
-                        checked={!deselected.has(row.id)}
-                        onChange={() =>
-                          setDeselected(values => toggleId(values, row.id))
+                <Fragment key={row.id}>
+                  <tr>
+                    <td style={cell}>
+                      {selectedOption(row) && (
+                        <input
+                          type="checkbox"
+                          aria-label={t(
+                            'Select {{payee}} transaction on {{date}}',
+                            { payee: row.payee, date: row.date },
+                          )}
+                          checked={!deselected.has(row.id)}
+                          disabled={
+                            deselected.has(row.id) &&
+                            isReserved(selectedOption(row)!, row.id)
+                          }
+                          onChange={() => {
+                            if (
+                              choices.has(row.id) &&
+                              !deselected.has(row.id)
+                            ) {
+                              choose(row);
+                            } else {
+                              setDeselected(values => toggleId(values, row.id));
+                            }
+                          }}
+                        />
+                      )}
+                    </td>
+                    <td style={cell}>
+                      <time dateTime={row.date}>{row.date}</time>
+                    </td>
+                    <td style={{ ...cell, overflowWrap: 'anywhere' }}>
+                      {row.payee}
+                      <div style={{ color: theme.tableTextSubdued }}>
+                        {row.account}
+                      </div>
+                    </td>
+                    <td style={cell}>
+                      <FinancialText as="span">
+                        {formatAmount(row.amount, row.currency, locale)}
+                      </FinancialText>
+                    </td>
+                    <td style={cell}>
+                      <AmazonReviewItems
+                        row={row}
+                        isExpanded={isExpanded}
+                        isConflict={isConflict}
+                        onToggle={() =>
+                          setExpanded(values => toggleId(values, row.id))
                         }
                       />
-                    )}
-                  </td>
-                  <td style={cell}>
-                    <time dateTime={row.date}>{row.date}</time>
-                  </td>
-                  <td style={{ ...cell, overflowWrap: 'anywhere' }}>
-                    {row.payee}
-                    <div style={{ color: theme.tableTextSubdued }}>
-                      {row.account}
-                    </div>
-                  </td>
-                  <td style={cell}>
-                    <FinancialText as="span">
-                      {formatAmount(row.amount, row.currency, locale)}
-                    </FinancialText>
-                  </td>
-                  <td style={cell}>
-                    <AmazonReviewItems
-                      row={row}
-                      isExpanded={isExpanded}
-                      isConflict={isConflict}
-                      onToggle={() =>
-                        setExpanded(values => toggleId(values, row.id))
-                      }
-                    />
-                  </td>
-                  <td style={cell}>
-                    {isConflict ? t('Conflict') : statusLabels[row.status]}
-                  </td>
-                </tr>
+                      {choice && (
+                        <div>
+                          {t('Selected: {{order}}', { order: choice.orderId })}
+                        </div>
+                      )}
+                      {canResolve && (
+                        <Button
+                          variant="bare"
+                          aria-expanded={isResolving}
+                          onPress={() =>
+                            setResolving(values => toggleId(values, row.id))
+                          }
+                        >
+                          {isResolving
+                            ? t('Hide choices')
+                            : row.status === 'previously-attached'
+                              ? t('Compare Amazon details')
+                              : row.status === 'unmatched'
+                                ? t('Search Amazon orders')
+                                : t('Review options')}
+                        </Button>
+                      )}
+                      {row.status === 'previously-attached' &&
+                        row.attachment?.status === 'malformed' && (
+                          <div>
+                            <Trans>
+                              Amazon note boundaries are invalid or ambiguous;
+                              replacement is unavailable.
+                            </Trans>
+                          </div>
+                        )}
+                      {row.status === 'previously-attached' &&
+                        row.attachment?.status === 'unavailable' && (
+                          <div>
+                            <Trans>
+                              No comparable details were found in this export.
+                            </Trans>
+                          </div>
+                        )}
+                    </td>
+                    <td style={cell}>
+                      {choices.has(row.id)
+                        ? row.status === 'previously-attached'
+                          ? t('Replacement selected')
+                          : t('Manual match')
+                        : isConflict
+                          ? t('Conflict')
+                          : statusLabels[row.status]}
+                    </td>
+                  </tr>
+                  {canResolve && isResolving && (
+                    <tr>
+                      <td colSpan={6} style={{ ...cell, padding: '12px 24px' }}>
+                        <AmazonReviewResolution
+                          row={row}
+                          selected={choice}
+                          isReserved={option => isReserved(option, row.id)}
+                          onChoose={option => choose(row, option)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               );
             })}
             {sortedRows.length === 0 && (
@@ -342,17 +461,35 @@ export function AmazonMatchReview({
           {' · '}
           {t('{{count}} hidden by filters', { count: hiddenCount })}
         </output>
-        {deselected.size > 0 && (
-          <Button variant="bare" onPress={() => setDeselected(new Set())}>
+        {rows.some(row => canSelect(row) && deselected.has(row.id)) && (
+          <Button
+            variant="bare"
+            onPress={() =>
+              setDeselected(
+                values =>
+                  new Set(
+                    [...values].filter(id => {
+                      const row = rows.find(candidate => candidate.id === id);
+                      return (
+                        !row ||
+                        !canSelect(row) ||
+                        isReserved(row.options[0], row.id)
+                      );
+                    }),
+                  ),
+              )
+            }
+          >
             <Trans>Select all</Trans>
           </Button>
         )}
         <Button
           variant="bare"
           isDisabled={!selectedIds.length}
-          onPress={() =>
-            setDeselected(values => new Set([...values, ...selectedIds]))
-          }
+          onPress={() => {
+            setChoices(new Map());
+            setDeselected(values => new Set([...values, ...selectedIds]));
+          }}
         >
           <Trans>Deselect all</Trans>
         </Button>
@@ -407,6 +544,10 @@ function AmazonReviewItems({
     'zero-amount': t('A zero-amount transaction cannot be matched.'),
   };
   const explanation = reason ? explanations[reason] : undefined;
+
+  if (row.status === 'needs-review') {
+    return <div style={{ color: theme.tableTextSubdued }}>{explanation}</div>;
+  }
 
   if (!firstOption) {
     if (row.status === 'previously-attached') {
@@ -514,6 +655,12 @@ function ProductNames({
 
 function canSelect(row: AmazonReviewRow) {
   return row.status === 'matched' && row.options.length === 1;
+}
+
+function optionKey(option: AmazonReviewOption) {
+  return option.kind === 'purchase'
+    ? `purchase:${option.orderId}`
+    : `refund:${option.orderId}:${option.date}:${option.amount}:${option.currency ?? ''}`;
 }
 
 function toggleId(ids: ReadonlySet<string>, id: string) {
