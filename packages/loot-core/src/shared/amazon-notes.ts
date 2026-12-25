@@ -1,5 +1,7 @@
 import { getCurrency, getDecimalPlaces } from './currencies';
 
+export const maxAmazonAttachmentBatchSize = 1000;
+
 export type AmazonRefundIdentity = {
   date: string;
   currency: string;

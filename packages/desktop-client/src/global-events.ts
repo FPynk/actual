@@ -53,6 +53,28 @@ export function handleGlobalEvents(store: AppStore, queryClient: QueryClient) {
     },
   );
 
+  const unlistenAmazonHistoryWriteFailed = listen(
+    'amazon-history-write-failed',
+    ({ direction, retrySafe }) => {
+      store.dispatch(
+        addNotification({
+          notification: {
+            type: 'error',
+            sticky: true,
+            title: t('Amazon history action failed'),
+            message: retrySafe
+              ? direction === 'undo'
+                ? t('Amazon notes were not undone. You can retry Undo.')
+                : t('Amazon notes were not redone. You can retry Redo.')
+              : t(
+                  'The result could not be verified. Check transaction Notes. Do not repeat the shortcut: the next Undo or Redo may affect a different change.',
+                ),
+          },
+        }),
+      );
+    },
+  );
+
   const unlistenOrphanedPayees = listen(
     'orphaned-payees',
     ({ orphanedIds, updatedPayeeIds }) => {
@@ -350,6 +372,7 @@ export function handleGlobalEvents(store: AppStore, queryClient: QueryClient) {
   return () => {
     unlistenServerError();
     unlistenAmazonHistorySkipped();
+    unlistenAmazonHistoryWriteFailed();
     unlistenOrphanedPayees();
     unlistenSchedulesOffline();
     unlistenSync();

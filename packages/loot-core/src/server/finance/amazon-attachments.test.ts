@@ -1,6 +1,7 @@
 import * as connection from '#platform/server/connection';
 import * as db from '#server/db';
 import { runHandler, runMutator } from '#server/mutators';
+import * as sync from '#server/sync';
 import { clearUndo, redo, undo, withUndo } from '#server/undo';
 
 import { app } from './app';
@@ -85,6 +86,19 @@ test('rejects a stale or duplicate batch without writing any notes', async () =>
     }),
   ).toEqual({ status: 'conflict' });
   expect((await db.getTransaction('two')).notes).toBe('personal');
+});
+
+test('rejects an oversized attachment batch without writing notes', async () => {
+  const selections = Array.from({ length: 1001 }, (_, index) =>
+    selection(`id-${index}`, `order-${index}`),
+  );
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      selections,
+    }),
+  ).toEqual({ status: 'invalid' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
 });
 
 test('discards all pending changes if a write fails', async () => {
@@ -263,6 +277,64 @@ test('normal Undo and Redo restore an unchanged Amazon batch', async () => {
   expect((await db.getTransaction('one')).notes).toContain(
     '[Amazon Order: order-one]',
   );
+});
+
+test.each(['undo', 'redo'] as const)(
+  'a failed Amazon %s write can be retried without losing history',
+  async direction => {
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      selections: [selection('one', 'order-one')],
+    });
+    if (direction === 'redo') await runMutator(() => undo());
+    const sendMessages = vi
+      .spyOn(sync, 'sendMessages')
+      .mockRejectedValueOnce(new Error('Synthetic write failure'));
+    const sendEvent = vi.spyOn(connection, 'send');
+    const action = direction === 'undo' ? undo : redo;
+    await expect(runMutator(() => action())).rejects.toThrow(
+      'Synthetic write failure',
+    );
+    expect(sendEvent).toHaveBeenCalledWith('amazon-history-write-failed', {
+      direction,
+      retrySafe: true,
+    });
+    sendMessages.mockRestore();
+    await runMutator(() => action());
+    const notes = (await db.getTransaction('one')).notes;
+    if (direction === 'undo') expect(notes).toBe('personal');
+    else expect(notes).toContain('[Amazon Order: order-one]');
+    sendEvent.mockRestore();
+  },
+);
+
+test('an error after the Amazon undo write does not rewind the history cursor', async () => {
+  await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    token,
+    selections: [selection('one', 'order-one')],
+  });
+  const originalSendMessages = sync.sendMessages;
+  const sendMessages = vi
+    .spyOn(sync, 'sendMessages')
+    .mockImplementationOnce(async messages => {
+      await originalSendMessages(messages);
+      throw new Error('Synthetic post-commit failure');
+    });
+  const sendEvent = vi.spyOn(connection, 'send');
+  await expect(runMutator(() => undo())).rejects.toThrow(
+    'Synthetic post-commit failure',
+  );
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+  expect(sendEvent).toHaveBeenCalledWith('amazon-history-write-failed', {
+    direction: 'undo',
+    retrySafe: false,
+  });
+  sendMessages.mockRestore();
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toContain(
+    '[Amazon Order: order-one]',
+  );
+  sendEvent.mockRestore();
 });
 
 test.each([

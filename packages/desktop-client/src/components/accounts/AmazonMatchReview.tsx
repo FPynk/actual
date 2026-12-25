@@ -4,6 +4,7 @@ import { Trans, useTranslation } from 'react-i18next';
 
 import { Button } from '@actual-app/components/button';
 import { theme } from '@actual-app/components/theme';
+import { maxAmazonAttachmentBatchSize } from '@actual-app/core/shared/amazon-notes';
 import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
 
 import { FinancialText } from '#components/FinancialText';
@@ -464,6 +465,17 @@ export function AmazonMatchReview({
           {' · '}
           {t('{{count}} hidden by filters', { count: hiddenCount })}
         </output>
+        {selectedIds.length > maxAmazonAttachmentBatchSize && (
+          <div
+            role="alert"
+            style={{ flexBasis: '100%', color: theme.warningText }}
+          >
+            <Trans>
+              Select 1,000 or fewer transactions at a time. Deselect some and
+              attach them in another batch.
+            </Trans>
+          </div>
+        )}
         {rows.some(row => canSelect(row) && deselected.has(row.id)) && (
           <Button
             variant="bare"
@@ -498,7 +510,11 @@ export function AmazonMatchReview({
         </Button>
         <Button
           variant="primary"
-          isDisabled={!selectedIds.length || !onAttachSelected}
+          isDisabled={
+            !selectedIds.length ||
+            selectedIds.length > maxAmazonAttachmentBatchSize ||
+            !onAttachSelected
+          }
           onPress={() => {
             const entries = rows.flatMap(row => {
               const option = selectedOption(row);

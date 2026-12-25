@@ -188,7 +188,24 @@ export async function undo() {
       }, [])
       .reverse();
 
-    await applyUndoAction(toApply, meta, entries[0].undoTag);
+    try {
+      await applyUndoAction(toApply, meta, entries[0].undoTag);
+    } catch (error) {
+      if (isAmazonBatch(meta)) {
+        let retrySafe = false;
+        try {
+          retrySafe = await amazonNotesMatch(entries, false);
+        } catch {
+          /* Keep the advanced cursor if the result is uncertain. */
+        }
+        if (retrySafe) CURSOR = end;
+        connection.send('amazon-history-write-failed', {
+          direction: 'undo',
+          retrySafe,
+        });
+      }
+      throw error;
+    }
   } else {
     CURSOR = nextCursor;
   }
@@ -422,7 +439,28 @@ export async function redo() {
         .concat(redoResurrections(entry.messages, entry.oldData));
     }, []);
 
-    await applyUndoAction(toApply, meta, entries[entries.length - 1].undoTag);
+    try {
+      await applyUndoAction(toApply, meta, entries[entries.length - 1].undoTag);
+    } catch (error) {
+      if (isAmazonBatch(meta)) {
+        let retrySafe = false;
+        try {
+          retrySafe = await amazonNotesMatch(
+            entries,
+            true,
+            marker.type === 'marker' ? marker.amazonSnapshots : undefined,
+          );
+        } catch {
+          /* Keep the advanced cursor if the result is uncertain. */
+        }
+        if (retrySafe) CURSOR = start;
+        connection.send('amazon-history-write-failed', {
+          direction: 'redo',
+          retrySafe,
+        });
+      }
+      throw error;
+    }
   } else {
     CURSOR = nextCursor;
   }

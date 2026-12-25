@@ -7,6 +7,7 @@ import {
   findAmazonPurchaseConflicts,
   findAmazonRefundConflicts,
   isValidAmazonRefundIdentity,
+  maxAmazonAttachmentBatchSize,
   parseAmazonNotes,
   planAmazonNoteUpdate,
 } from '#shared/amazon-notes';
@@ -25,7 +26,7 @@ export async function applyAmazonAttachments({
     token.length > 100 ||
     !Array.isArray(selections) ||
     !selections.length ||
-    selections.length > 1000
+    selections.length > maxAmazonAttachmentBatchSize
   ) {
     return { status: 'invalid' as const };
   }

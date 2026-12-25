@@ -7,6 +7,7 @@ import { styles } from '@actual-app/components/styles';
 import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
+import { maxAmazonAttachmentBatchSize } from '@actual-app/core/shared/amazon-notes';
 import type { Query } from '@actual-app/core/shared/query';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -324,6 +325,14 @@ function AmazonReviewSession({
                 entries,
                 hiddenCount,
               }) => {
+                if (entries.length > maxAmazonAttachmentBatchSize) {
+                  setApplyError(
+                    t(
+                      'Select 1,000 or fewer transactions at a time. Deselect some and attach them in another batch.',
+                    ),
+                  );
+                  return;
+                }
                 if (entries.length !== ids.length) {
                   setApplyError(
                     t('Some selections are unavailable. Start a new review.'),

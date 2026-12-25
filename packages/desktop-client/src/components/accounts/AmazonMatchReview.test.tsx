@@ -117,6 +117,22 @@ test('retains deselections and counts hidden selected rows across search and tab
   ).toBeChecked();
 });
 
+test('warns and prevents confirming more than 1,000 selected transactions', async () => {
+  const user = userEvent.setup();
+  const manyRows = Array.from({ length: 1001 }, (_, index) => ({
+    ...rows[0],
+    id: `transaction-${index}`,
+    options: [{ ...kitchen, orderId: `order-${index}` }],
+  }));
+  render(<AmazonMatchReview rows={manyRows} onAttachSelected={vi.fn()} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Select 1,000 or fewer');
+  expect(
+    screen.getByRole('button', { name: 'Attach selected (1001)' }),
+  ).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Deselect all' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
 test('never offers selection for conflicts, unmatched, or previously attached rows', async () => {
   const user = userEvent.setup();
   render(<AmazonMatchReview rows={rows} />);
