@@ -87,6 +87,8 @@ export function withUndo<T>(
     return func();
   }
 
+  const previousHistory = MESSAGE_HISTORY;
+  const previousCursor = CURSOR;
   MESSAGE_HISTORY = MESSAGE_HISTORY.slice(0, CURSOR + 1);
 
   const marker: MarkerMessage = { type: 'marker', meta, amazonSnapshots };
@@ -98,10 +100,21 @@ export function withUndo<T>(
     CURSOR++;
   }
 
+  const markerCursor = CURSOR;
   return withMutatorContext(
     { undoListening: true, undoTag: context.undoTag },
     func,
-  );
+  ).catch(error => {
+    if (
+      amazonSnapshots &&
+      CURSOR === markerCursor &&
+      MESSAGE_HISTORY[markerCursor] === marker
+    ) {
+      MESSAGE_HISTORY = previousHistory;
+      CURSOR = previousCursor;
+    }
+    throw error;
+  });
 }
 
 export function undoable<T extends HandlerFunctions>(

@@ -1,3 +1,5 @@
+import { formatAmazonNoteBlock } from '@actual-app/core/shared/amazon-notes';
+
 import { parseNotes, removeTagFromNotes } from './linkParser';
 import type { TagSegment } from './linkParser';
 
@@ -6,6 +8,19 @@ function getTags(notes: string): TagSegment[] {
 }
 
 describe('linkParser', () => {
+  it('renders imported product hashes without creating tags', () => {
+    const block = formatAmazonNoteBlock({
+      kind: 'purchase',
+      orderId: 'synthetic-order',
+      items: [{ productName: 'Brush #Kitchen ##2 #', lineTotal: '$5.00' }],
+    });
+    expect(block).not.toBeNull();
+    const segments = parseNotes(block!);
+    expect(segments.filter(segment => segment.type === 'tag')).toEqual([]);
+    expect(segments.map(segment => segment.content).join('')).toContain(
+      'Brush #Kitchen ##2 #',
+    );
+  });
   describe('parseNotes', () => {
     describe('URL trailing punctuation handling', () => {
       it('should strip trailing period from https URL', () => {

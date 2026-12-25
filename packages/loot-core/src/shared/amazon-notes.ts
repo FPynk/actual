@@ -115,7 +115,9 @@ export function parseAmazonNotes(
 
 function productNameInNote(productName: string) {
   // Keep multiline names, but prefix continuation lines so they cannot act as markers.
-  return productName.replace(/\r\n?|\n/g, '\n  > ');
+  return productName
+    .replace(/#(?=[^#\s])/g, '##')
+    .replace(/\r\n?|\n/g, '\n  > ');
 }
 
 function isSingleLineAmount(amount: string) {

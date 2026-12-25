@@ -112,6 +112,36 @@ test('discards all pending changes if a write fails', async () => {
   }
 });
 
+test('a failed Amazon batch preserves unrelated redo history', async () => {
+  await runMutator(() =>
+    withUndo(() => db.updateTransaction({ id: 'one', notes: 'earlier edit' })),
+  );
+  await runMutator(() => undo());
+  const update = db.updateTransaction;
+  const spy = vi
+    .spyOn(db, 'updateTransaction')
+    .mockImplementation(async value => {
+      if (value.id === 'two') throw new Error('Synthetic failure');
+      return update(value);
+    });
+  try {
+    await expect(
+      runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        token,
+        selections: [
+          selection('one', 'order-one'),
+          selection('two', 'order-two'),
+        ],
+      }),
+    ).rejects.toThrow('Synthetic failure');
+  } finally {
+    spy.mockRestore();
+  }
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toBe('earlier edit');
+});
+
 test('does not undo a later unrelated operation', async () => {
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
     token,

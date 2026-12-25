@@ -24,6 +24,7 @@ GitHub MCP tool, and CI checks it on the PR itself however it was created.
   placeholder comments as-is, and leave every checklist box unchecked. The human
   who tested the change fills in the Description, Related issue(s), Testing, and
   Checklist sections.
+  The completed Description and Testing sections must total at most 150 words.
 
 ### Proof is mandatory
 

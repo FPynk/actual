@@ -352,6 +352,12 @@ test.describe('Accounts', () => {
     });
     await confirmation.getByRole('button', { name: 'Cancel' }).click();
     expect(await readFixtureTransactions()).toEqual(beforeReview);
+    await page.evaluate(() => {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', {
+        value: undefined,
+        configurable: true,
+      });
+    });
     await results.getByRole('button', { name: /Attach selected/ }).click();
     await confirmation
       .getByRole('button', { name: 'Confirm attachments' })

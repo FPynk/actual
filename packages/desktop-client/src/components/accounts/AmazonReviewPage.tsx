@@ -8,6 +8,7 @@ import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
 import type { Query } from '@actual-app/core/shared/query';
+import { v4 as uuidv4 } from 'uuid';
 
 import { useFormat } from '#hooks/useFormat';
 import { useNavigate } from '#hooks/useNavigate';
@@ -174,8 +175,8 @@ function AmazonReviewSession({
     applyingRef.current = true;
     setApplying(true);
     setApplyError('');
-    const token = crypto.randomUUID();
     try {
+      const token = uuidv4();
       const result = await send('finance/amazon-attachments-apply', {
         selections: confirmation.entries,
         token,

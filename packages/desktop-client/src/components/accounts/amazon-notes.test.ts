@@ -1,3 +1,4 @@
+import { extractTagsFromText } from '@actual-app/core/shared/tags';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -40,6 +41,15 @@ const firstRefundBlock = [
 ].join('\n');
 
 describe('Amazon note blocks', () => {
+  it('keeps product hashes as literal text rather than transaction tags', () => {
+    const block = formatAmazonNoteBlock({
+      ...purchase,
+      items: [{ productName: 'Brush #Kitchen ##2', lineTotal: '$5.00' }],
+    });
+    expect(block).not.toBeNull();
+    expect(extractTagsFromText(block!)).toEqual([]);
+    expect(block).toContain('Brush ##Kitchen ###2');
+  });
   it('formats and recognizes purchases with full names and line totals', () => {
     expect(formatAmazonNoteBlock(purchase)).toBe(orderBlock);
     expect(parseAmazonNotes(orderBlock)).toEqual({
