@@ -368,6 +368,18 @@ test.describe('Accounts', () => {
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect(page.getByText('Amazon attachments undone.')).toBeVisible();
     expect(await readFixtureTransactions()).toEqual(beforeReview);
+    await page.keyboard.press('Control+Shift+z');
+    await expect
+      .poll(
+        async () =>
+          (await readFixtureTransactions()).filter(row =>
+            row.notes?.includes('[Amazon '),
+          ).length,
+      )
+      .toBe(4);
+    await page.keyboard.press('Control+z');
+    await expect.poll(readFixtureTransactions).toEqual(beforeReview);
+    await page.screenshot({ path: test.info().outputPath('fin135-redo.png') });
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
     await expect(page.getByText('FIN134 fixture conflict')).toBeVisible();
     await expect(page.getByText('Old product', { exact: false })).toBeVisible();

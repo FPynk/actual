@@ -54,7 +54,7 @@ function createRollingExpenditureData(
       {
         name: 'Rolling 30-day expenditure',
         id: null,
-        color: 'var(--color-chartQual1)',
+        color: theme.chartQual1,
         dataKey: 'totalDebts',
       },
     ],

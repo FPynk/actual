@@ -152,6 +152,14 @@ export async function applyAmazonAttachments({
         for (const update of updates) await db.updateTransaction(update);
       }),
     { amazonBatchId: token },
+    selections.map(({ snapshot }) => ({
+      id: snapshot.id,
+      account: snapshot.account,
+      date: snapshot.date,
+      amount: snapshot.amount,
+      payee: snapshot.payee,
+      payeeName: snapshot.payeeName,
+    })),
   );
   return { status: 'applied' as const, count: updates.length };
 }

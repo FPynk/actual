@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, DragEvent } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 
@@ -23,12 +23,12 @@ import { Page } from '#components/Page';
 import { useDateFormat } from '#hooks/useDateFormat';
 import { useFormat } from '#hooks/useFormat';
 import { useMetadataPref } from '#hooks/useMetadataPref';
-import { createReceiptOcrClient } from '../../receipt-ocr/receiptOcr';
+import { createReceiptOcrClient } from '#receipt-ocr';
 import type {
   ReceiptOcrClient,
   ReceiptOcrCorrection,
   ReceiptOcrDraft,
-} from '../../receipt-ocr/types';
+} from '#receipt-ocr';
 
 type RotationDegrees = 0 | 90 | 180 | 270;
 type QueueStatus =
@@ -1369,7 +1369,7 @@ function ReceiptField({
   value,
   onChange,
 }: {
-  containerStyle?: React.CSSProperties;
+  containerStyle?: CSSProperties;
   hint?: string;
   id?: string;
   inputMode?: 'decimal';
@@ -1662,6 +1662,8 @@ function queueStatusLabel(
       return t('Queued');
     case 'saved':
       return t('Saved');
+    default:
+      return status satisfies never;
   }
 }
 

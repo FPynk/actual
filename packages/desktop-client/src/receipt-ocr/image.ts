@@ -82,8 +82,9 @@ export function flattenRotateAndResize(
   const height = Math.max(1, Math.round(rotatedHeight * scale));
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext('2d', { alpha: false });
-  if (!context)
+  if (!context) {
     throw new Error('The browser could not create a receipt image canvas.');
+  }
 
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, width, height);

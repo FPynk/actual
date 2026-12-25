@@ -49,7 +49,7 @@ export function createReceiptOcrClient(): ReceiptOcrClient {
         if (isDisposed) void disposeEngine(engine);
         return engine;
       });
-    void enginePromise.catch(() => {});
+    void enginePromise.catch(() => undefined);
     return enginePromise;
   }
 
@@ -57,8 +57,8 @@ export function createReceiptOcrClient(): ReceiptOcrClient {
     engineDisposalPromise ??= Promise.resolve()
       .then(() => engine.dispose())
       .then(
-        () => {},
-        () => {},
+        () => undefined,
+        () => undefined,
       );
     return engineDisposalPromise;
   }
@@ -87,8 +87,9 @@ export function createReceiptOcrClient(): ReceiptOcrClient {
           },
         );
         if (isDisposed) throw new ReceiptOcrDisposedError();
-        if (requestId !== newestRequestId)
+        if (requestId !== newestRequestId) {
           throw new ReceiptOcrStaleResultError();
+        }
         if (!result) throw new Error('Receipt OCR returned no result.');
         const draft = createReceiptOcrDraft(result, {
           budgetCurrency: options.budgetCurrency,
@@ -96,8 +97,9 @@ export function createReceiptOcrClient(): ReceiptOcrClient {
         });
         const sourceHash = await createReceiptSourceHash(file);
         if (isDisposed) throw new ReceiptOcrDisposedError();
-        if (requestId !== newestRequestId)
+        if (requestId !== newestRequestId) {
           throw new ReceiptOcrStaleResultError();
+        }
         return { ...draft, sourceHash };
       } finally {
         isRequestActive = false;
@@ -108,11 +110,12 @@ export function createReceiptOcrClient(): ReceiptOcrClient {
       if (isDisposed) return;
       isDisposed = true;
       newestRequestId += 1;
-      if (resolvedEngine) void disposeEngine(resolvedEngine);
-      else if (enginePromise) {
+      if (resolvedEngine) {
+        void disposeEngine(resolvedEngine);
+      } else if (enginePromise) {
         void enginePromise.then(
           engine => disposeEngine(engine),
-          () => {},
+          () => undefined,
         );
       }
     },
@@ -143,19 +146,21 @@ export async function extractReceiptText(
 
 function assertSameOriginPaddleAssets(): void {
   const origin = globalThis.location?.origin;
-  if (!origin)
+  if (!origin) {
     throw new Error(
       'Receipt OCR requires a browser origin for local-only assets.',
     );
+  }
   for (const url of [
     paddleOcrCreateOptions.ortOptions.wasmPaths,
     paddleOcrCreateOptions.textDetectionModelAsset.url,
     paddleOcrCreateOptions.textRecognitionModelAsset.url,
   ]) {
-    if (new URL(url, origin).origin !== origin)
+    if (new URL(url, origin).origin !== origin) {
       throw new Error(
         'Receipt OCR assets must be served from the current origin.',
       );
+    }
   }
 }
 
@@ -203,9 +208,9 @@ async function awaitReceiptOcrImage(
       void operation
         .then(
           image => image.close(),
-          () => {},
+          () => undefined,
         )
-        .catch(() => {});
+        .catch(() => undefined);
     }
   }
 }

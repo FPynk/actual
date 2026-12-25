@@ -36,12 +36,12 @@ propagation. No Actual server, budget, credential, or financial data was used.
 - `E2E_START_URL=http://localhost:3001` against a temporary local
   `serve-build.mjs` process, followed by
   `corepack yarn workspace @actual-app/web run playwright test
-e2e/reports.test.ts --browser=chromium` - passed: 16 production-bundle
+  e2e/reports.test.ts --browser=chromium` - passed: 16 production-bundle
   synthetic Reports tests.
 - `corepack yarn exec oxfmt --check bin/package-browser
-bin/package-browser.test.cjs package.json` - passed.
+  bin/package-browser.test.cjs package.json` - passed.
 - `corepack yarn exec oxlint --type-aware --quiet bin/package-browser
-bin/package-browser.test.cjs` - passed.
+  bin/package-browser.test.cjs` - passed.
 - `git diff --check` - passed.
 
 ## Known limitation

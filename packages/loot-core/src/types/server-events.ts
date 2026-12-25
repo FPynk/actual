@@ -135,5 +135,6 @@ export type ServerEvents = {
   'storage-migration': StorageMigrationEvent;
   'sync-event': SyncEvent;
   'undo-event': UndoState;
+  'amazon-history-skipped': { direction: 'undo' | 'redo' };
   'api-fetch-redirected': ApiFetchRedirectedEvent;
 };

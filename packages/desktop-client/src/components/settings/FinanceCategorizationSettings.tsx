@@ -18,7 +18,7 @@ import {
   defaultFinanceCategorizationSettings,
   defaultOpenAiCategorizationModel,
 } from '@actual-app/core/types/finance';
-import type { FinanceCategorizationSettings } from '@actual-app/core/types/finance';
+import type { FinanceCategorizationSettings as CategorizationSettings } from '@actual-app/core/types/finance';
 
 import { Link } from '#components/common/Link';
 import { Checkbox, FormField, FormLabel } from '#components/forms';
@@ -47,7 +47,7 @@ type SettingsSaveCandidate = {
 };
 
 function serializeSettings(
-  settings: FinanceCategorizationSettings,
+  settings: CategorizationSettings,
   availableCategoryIds: string[],
 ) {
   const availableCategoryIdSet = new Set(availableCategoryIds);
@@ -70,9 +70,7 @@ function serializeSettings(
   });
 }
 
-function parseSettings(
-  value: string | undefined,
-): FinanceCategorizationSettings {
+function parseSettings(value: string | undefined): CategorizationSettings {
   if (!value) return defaultFinanceCategorizationSettings;
   try {
     const parsed = JSON.parse(value);
@@ -248,7 +246,7 @@ export function FinanceCategorizationSettings() {
     categoryData === undefined ? null : availableCategoryIds.join('\0');
 
   function createSettingsSaveCandidate(
-    settings: FinanceCategorizationSettings,
+    settings: CategorizationSettings,
     editVersion: number,
   ): SettingsSaveCandidate {
     return {
@@ -290,7 +288,7 @@ export function FinanceCategorizationSettings() {
     }, settingsAutoSaveDelay);
   }
 
-  function updateDraftSettings(nextSettings: FinanceCategorizationSettings) {
+  function updateDraftSettings(nextSettings: CategorizationSettings) {
     const editVersion = settingsEditVersion.current + 1;
     settingsEditVersion.current = editVersion;
     draftSettingsRef.current = nextSettings;
@@ -845,7 +843,7 @@ export function FinanceCategorizationSettings() {
           }}
           style={{
             alignItems: 'center',
-            backgroundColor: 'rgba(0, 0, 0, 0.4)',
+            backgroundColor: theme.overlayBackground,
             display: 'flex',
             inset: 0,
             justifyContent: 'center',

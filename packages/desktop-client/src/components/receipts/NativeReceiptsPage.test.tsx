@@ -393,8 +393,9 @@ describe('NativeReceiptsPage', () => {
     mocks.testOcrClient.extractReceiptText.mockResolvedValue(ocrDraft());
     mocks.send.mockImplementation(name => {
       if (name === 'receipts/list') return Promise.resolve([]);
-      if (name === 'receipts/save-reviewed')
+      if (name === 'receipts/save-reviewed') {
         return Promise.resolve({ receipt, status: 'saved' });
+      }
       if (name === 'receipts/match-candidates') {
         return Promise.resolve({
           candidates: [
@@ -419,11 +420,12 @@ describe('NativeReceiptsPage', () => {
           preselectedTransactionId: 'transaction-1',
         });
       }
-      if (name === 'receipts/link')
+      if (name === 'receipts/link') {
         return Promise.resolve({
           conflictingReceiptId: 'other',
           status: 'conflict',
         });
+      }
       throw new Error(`Unexpected handler ${name}`);
     });
     render(<NativeReceiptsPage />);

@@ -8,11 +8,8 @@ import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 
 import { Page } from '#components/Page';
-import { createReceiptOcrClient } from '../../receipt-ocr/receiptOcr';
-import type {
-  ReceiptOcrClient,
-  ReceiptOcrDraft,
-} from '../../receipt-ocr/types';
+import { createReceiptOcrClient } from '#receipt-ocr';
+import type { ReceiptOcrClient, ReceiptOcrDraft } from '#receipt-ocr';
 
 type RotationDegrees = 0 | 90 | 180 | 270;
 

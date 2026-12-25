@@ -31,7 +31,9 @@ vi.mock('#hooks/useDateFormat', () => ({
 
 vi.mock('#accounts', () => ({
   useImportPreviewTransactionsMutation: () => ({
-    mutate: vi.fn((_args, { onSuccess }) => onSuccess?.([])),
+    mutate: vi.fn((_args, { onSuccess }) =>
+      onSuccess?.({ updatedPreview: [], identityResults: [] }),
+    ),
     mutateAsync: vi.fn().mockResolvedValue({ added: [], updated: [] }),
   }),
   useImportTransactionsMutation: () => ({

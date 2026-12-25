@@ -7,6 +7,7 @@ import {
   findAmazonPurchaseConflicts,
   parseAmazonNotes,
 } from '#shared/amazon-notes';
+import type { AmazonAttachmentSelection } from '#shared/amazon-notes';
 import { getIn } from '#shared/util';
 import type { HandlerFunctions } from '#types/handlers';
 
@@ -15,7 +16,12 @@ import { sendMessages } from './sync';
 import type { Message } from './sync';
 
 // A marker always sits as the first entry to simplify logic
-type MarkerMessage = { type: 'marker'; meta?: unknown };
+type AmazonSnapshot = Omit<AmazonAttachmentSelection['snapshot'], 'notes'>;
+type MarkerMessage = {
+  type: 'marker';
+  meta?: unknown;
+  amazonSnapshots?: AmazonSnapshot[];
+};
 type MessagesMessage = {
   type: 'messages';
   messages: Message[];
@@ -74,6 +80,7 @@ export function clearUndo() {
 export function withUndo<T>(
   func: () => Promise<T>,
   meta?: unknown,
+  amazonSnapshots?: AmazonSnapshot[],
 ): Promise<T> {
   const context = getMutatorContext();
   if (context.undoDisabled || context.undoListening) {
@@ -82,7 +89,7 @@ export function withUndo<T>(
 
   MESSAGE_HISTORY = MESSAGE_HISTORY.slice(0, CURSOR + 1);
 
-  const marker: MarkerMessage = { type: 'marker', meta };
+  const marker: MarkerMessage = { type: 'marker', meta, amazonSnapshots };
 
   if (MESSAGE_HISTORY[MESSAGE_HISTORY.length - 1].type === 'marker') {
     MESSAGE_HISTORY[MESSAGE_HISTORY.length - 1] = marker;
@@ -150,9 +157,8 @@ export async function undo() {
 
   if (entries.length > 0) {
     if (isAmazonBatch(meta) && !(await amazonNotesMatch(entries, false))) {
-      throw new Error(
-        'Amazon attachment undo refused because transaction notes changed.',
-      );
+      discardAmazonHistory(nextCursor, 'undo');
+      return;
     }
     CURSOR = nextCursor;
     const toApply = entries
@@ -175,9 +181,24 @@ function isAmazonBatch(meta: unknown) {
   return Boolean(meta && typeof meta === 'object' && 'amazonBatchId' in meta);
 }
 
+function discardAmazonHistory(start: number, direction: 'undo' | 'redo') {
+  let end = start + 1;
+  while (
+    end < MESSAGE_HISTORY.length &&
+    MESSAGE_HISTORY[end].type !== 'marker'
+  ) {
+    end++;
+  }
+  MESSAGE_HISTORY.splice(start, end - start);
+  if (MESSAGE_HISTORY.length === 0) MESSAGE_HISTORY = [{ type: 'marker' }];
+  CURSOR = Math.min(start, MESSAGE_HISTORY.length - 1);
+  connection.send('amazon-history-skipped', { direction });
+}
+
 async function amazonNotesMatch(
   entries: MessagesMessage[],
   beforeApply: boolean,
+  snapshots?: AmazonSnapshot[],
 ) {
   const db = await import('#server/db');
   const purchases: Array<{
@@ -202,6 +223,23 @@ async function amazonNotesMatch(
         return false;
       }
       if (beforeApply) {
+        const snapshot = snapshots?.find(item => item.id === message.row);
+        if (
+          !snapshot ||
+          current.account !== snapshot.account ||
+          current.date !== snapshot.date ||
+          current.amount !== snapshot.amount ||
+          (current.payee ?? null) !== snapshot.payee ||
+          current.transfer_id ||
+          current.is_child ||
+          current.starting_balance_flag
+        ) {
+          return false;
+        }
+        const payee = current.payee
+          ? await db.getPayee(current.payee)
+          : undefined;
+        if ((payee?.name ?? '') !== snapshot.payeeName) return false;
         if (typeof message.value !== 'string') return false;
         const parsed = parseAmazonNotes(message.value);
         if (parsed.status !== 'attached') return false;
@@ -315,10 +353,8 @@ function undoMessage(message, oldData) {
 }
 
 export async function redo() {
-  const meta =
-    MESSAGE_HISTORY[CURSOR].type === 'marker'
-      ? MESSAGE_HISTORY[CURSOR].meta
-      : null;
+  const marker = MESSAGE_HISTORY[CURSOR];
+  const meta = marker.type === 'marker' ? marker.meta : null;
 
   const start = CURSOR;
   let nextCursor = Math.min(CURSOR + 1, MESSAGE_HISTORY.length - 1);
@@ -337,10 +373,16 @@ export async function redo() {
   );
 
   if (entries.length > 0) {
-    if (isAmazonBatch(meta) && !(await amazonNotesMatch(entries, true))) {
-      throw new Error(
-        'Amazon attachment redo refused because transaction notes changed.',
-      );
+    if (
+      isAmazonBatch(meta) &&
+      !(await amazonNotesMatch(
+        entries,
+        true,
+        marker.type === 'marker' ? marker.amazonSnapshots : undefined,
+      ))
+    ) {
+      discardAmazonHistory(start, 'redo');
+      return;
     }
     CURSOR = nextCursor;
     const toApply = entries.reduce((acc, entry) => {

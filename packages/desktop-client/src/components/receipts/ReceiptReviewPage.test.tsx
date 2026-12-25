@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 
 import { TestProviders } from '#mocks';
-import { createReceiptOcrClient } from '../../receipt-ocr/receiptOcr';
+import { createReceiptOcrClient } from '#receipt-ocr';
 
 import { ReceiptReviewPage } from './ReceiptReviewPage';
 

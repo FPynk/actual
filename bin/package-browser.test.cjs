@@ -15,7 +15,7 @@ const spacedRepositoryRoot = path.join(
   'Actual Checkout',
 );
 
-test('runs the browser build from a repository path containing spaces', () => {
+void test('runs the browser build from a repository path containing spaces', () => {
   const commands = [];
 
   buildBrowser({
@@ -35,7 +35,7 @@ test('runs the browser build from a repository path containing spaces', () => {
   ]);
 });
 
-test('forwards the upstream mobile build flag from PowerShell too', () => {
+void test('forwards the upstream mobile build flag from PowerShell too', () => {
   const commands = [];
   buildBrowser({
     argumentsToParse: ['--skip-translations', '--mobile'],
@@ -52,7 +52,7 @@ test('forwards the upstream mobile build flag from PowerShell too', () => {
   ]);
 });
 
-test('forwards translation preparation and then the browser build', () => {
+void test('forwards translation preparation and then the browser build', () => {
   const commands = [];
 
   buildBrowser({
@@ -105,7 +105,7 @@ test('forwards translation preparation and then the browser build', () => {
   ]);
 });
 
-test('rejects unknown arguments and propagates child-process failures', () => {
+void test('rejects unknown arguments and propagates child-process failures', () => {
   assert.throws(
     () => parseBuildBrowserArguments(['--unexpected']),
     /Unknown argument: --unexpected/,

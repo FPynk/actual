@@ -30,6 +30,29 @@ export function handleGlobalEvents(store: AppStore, queryClient: QueryClient) {
     store.dispatch(addGenericErrorNotification());
   });
 
+  const unlistenAmazonHistorySkipped = listen(
+    'amazon-history-skipped',
+    ({ direction }) => {
+      store.dispatch(
+        addNotification({
+          notification: {
+            type: 'warning',
+            sticky: true,
+            title: t('Amazon changes could not be restored'),
+            message:
+              direction === 'undo'
+                ? t(
+                    'Amazon notes were not undone because a transaction or Amazon attachment changed. The conflicting history entry was skipped; you can undo earlier changes.',
+                  )
+                : t(
+                    'Amazon notes were not redone because a transaction or Amazon attachment changed. The conflicting history entry was skipped.',
+                  ),
+          },
+        }),
+      );
+    },
+  );
+
   const unlistenOrphanedPayees = listen(
     'orphaned-payees',
     ({ orphanedIds, updatedPayeeIds }) => {
@@ -326,6 +349,7 @@ export function handleGlobalEvents(store: AppStore, queryClient: QueryClient) {
 
   return () => {
     unlistenServerError();
+    unlistenAmazonHistorySkipped();
     unlistenOrphanedPayees();
     unlistenSchedulesOffline();
     unlistenSync();

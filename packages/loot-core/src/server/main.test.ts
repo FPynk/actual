@@ -59,7 +59,9 @@ async function createTestBudget(name) {
 describe('Budgets', () => {
   afterEach(async () => {
     await runHandler(handlers['close-budget']);
-    expect(db.getDatabase()).toBe(null);
+    if (db.getDatabase() !== null) {
+      throw new Error('Budget database did not close');
+    }
 
     const budgetPath = fs.join(
       __dirname,
@@ -70,7 +72,9 @@ describe('Budgets', () => {
       await fs.removeDirRecursively(budgetPath);
     }
 
-    expect(await fs.exists(budgetPath)).toBe(false);
+    if (await fs.exists(budgetPath)) {
+      throw new Error('Test budget was not removed');
+    }
     fs._setDocumentDir(null);
   });
 

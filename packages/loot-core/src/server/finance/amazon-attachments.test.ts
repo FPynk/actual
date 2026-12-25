@@ -1,6 +1,7 @@
+import * as connection from '#platform/server/connection';
 import * as db from '#server/db';
 import { runHandler, runMutator } from '#server/mutators';
-import { clearUndo, redo, undo } from '#server/undo';
+import { clearUndo, redo, undo, withUndo } from '#server/undo';
 
 import { app } from './app';
 
@@ -144,7 +145,10 @@ test('refuses undo if a newer non-undoable notes edit was received', async () =>
   expect((await db.getTransaction('one')).notes).toBe('newer personal edit');
 });
 
-test('normal Undo refuses to overwrite newer synced notes without moving history', async () => {
+test('normal Undo skips stale Amazon history without overwriting notes or blocking earlier history', async () => {
+  await runMutator(() =>
+    withUndo(() => db.updateTransaction({ id: 'two', notes: 'earlier edit' })),
+  );
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
     token,
     selections: [selection('one', 'order-one')],
@@ -152,11 +156,44 @@ test('normal Undo refuses to overwrite newer synced notes without moving history
   await runMutator(() =>
     db.updateTransaction({ id: 'one', notes: 'newer edit' }),
   );
-  await expect(runMutator(() => undo())).rejects.toThrow('undo refused');
+  const send = vi.spyOn(connection, 'send');
+  await runMutator(() => undo());
   expect((await db.getTransaction('one')).notes).toBe('newer edit');
+  expect(send).toHaveBeenCalledWith('amazon-history-skipped', {
+    direction: 'undo',
+  });
+  await runMutator(() => undo());
+  expect((await db.getTransaction('two')).notes).toBe('personal');
+  send.mockRestore();
 });
 
-test('normal Redo refuses newer notes and an order attached elsewhere', async () => {
+test('skipping a stale Amazon Undo preserves later redo history', async () => {
+  await runMutator(() =>
+    withUndo(() => db.updateTransaction({ id: 'two', notes: 'earlier edit' })),
+  );
+  await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    token,
+    selections: [selection('one', 'order-one')],
+  });
+  const later = selection('two', 'order-two');
+  later.snapshot.notes = 'earlier edit';
+  await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    token: 'later-batch-token-123',
+    selections: [later],
+  });
+  await runMutator(() => undo());
+  await runMutator(() =>
+    db.updateTransaction({ id: 'one', notes: 'newer edit' }),
+  );
+  await runMutator(() => undo());
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toBe('newer edit');
+  expect((await db.getTransaction('two')).notes).toContain(
+    '[Amazon Order: order-two]',
+  );
+});
+
+test('normal Redo skips newer notes without overwriting them', async () => {
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
     token,
     selections: [selection('one', 'order-one')],
@@ -165,17 +202,23 @@ test('normal Redo refuses newer notes and an order attached elsewhere', async ()
   await runMutator(() =>
     db.updateTransaction({ id: 'one', notes: 'newer edit' }),
   );
-  await expect(runMutator(() => redo())).rejects.toThrow('redo refused');
-  await runMutator(() =>
-    db.updateTransaction({ id: 'one', notes: 'personal' }),
-  );
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toBe('newer edit');
+});
+
+test('normal Redo skips an order attached elsewhere', async () => {
+  await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    token,
+    selections: [selection('one', 'order-one')],
+  });
+  await runMutator(() => undo());
   await runMutator(() =>
     db.updateTransaction({
       id: 'two',
       notes: '[Amazon Order: order-one]\n- Item ($5.00)\n[/Amazon]',
     }),
   );
-  await expect(runMutator(() => redo())).rejects.toThrow('redo refused');
+  await runMutator(() => redo());
   expect((await db.getTransaction('one')).notes).toBe('personal');
 });
 
@@ -190,6 +233,48 @@ test('normal Undo and Redo restore an unchanged Amazon batch', async () => {
   expect((await db.getTransaction('one')).notes).toContain(
     '[Amazon Order: order-one]',
   );
+});
+
+test.each([
+  ['amount', { amount: -600 }],
+  ['date', { date: '2026-12-02' }],
+  ['account', { account: 'other' }],
+  ['payee', { payee: null }],
+])(
+  'normal Redo refuses an Amazon batch if the %s changed',
+  async (_field, change) => {
+    await db.insertAccount({ id: 'other', name: 'Other' });
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      selections: [
+        selection('one', 'order-one'),
+        selection('two', 'order-two'),
+      ],
+    });
+    await runMutator(() => undo());
+    await runMutator(() => db.updateTransaction({ id: 'two', ...change }));
+    await runMutator(() => redo());
+    expect((await db.getTransaction('one')).notes).toBe('personal');
+    expect((await db.getTransaction('two')).notes).toBe('personal');
+  },
+);
+
+test('normal Redo skips a batch when the payee name changed', async () => {
+  await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    token,
+    selections: [selection('one', 'order-one')],
+  });
+  await runMutator(() => undo());
+  await runMutator(() => db.updatePayee({ id: 'amazon', name: 'Changed' }));
+  const send = vi.spyOn(connection, 'send');
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+  expect(send).toHaveBeenCalledWith('amazon-history-skipped', {
+    direction: 'redo',
+  });
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+  send.mockRestore();
 });
 
 test('rejects a replacement that changes the attached order identity', async () => {

@@ -1,8 +1,9 @@
 import type {
-  ReceiptOcrBox,
   ReceiptOcrDraft as PersistableReceiptOcrDraft,
   ReceiptLineItem,
+  ReceiptOcrBox,
 } from '@actual-app/core/types/receipts';
+import type { OcrResult } from '@paddleocr/paddleocr-js';
 
 export type ReceiptOcrPoint = {
   x: number;
@@ -53,4 +54,3 @@ export type ReceiptOcrClient = {
   ): Promise<ReceiptOcrDraft>;
   dispose(): Promise<void>;
 };
-import type { OcrResult } from '@paddleocr/paddleocr-js';
