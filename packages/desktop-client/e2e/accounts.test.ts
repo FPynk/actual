@@ -196,7 +196,7 @@ test.describe('Accounts', () => {
     ).toBeDisabled();
   });
 
-  test('Amazon Review resolves ambiguous and manual matches without writing Notes', async () => {
+  test('Amazon Review confirms and undoes resolved matches', async () => {
     await page.evaluate(async () => {
       const account = (await window.$send('accounts-get')).find(
         row => row.name === 'Bank of America',
@@ -338,12 +338,37 @@ test.describe('Accounts', () => {
     await expect(results.getByRole('status')).toContainText('4 selected');
     await expect(
       results.getByRole('button', { name: /Attach selected/ }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await page.screenshot({
       path: test.info().outputPath('fin134-replacement.png'),
     });
+    await results.getByRole('button', { name: /Attach selected/ }).click();
+    const confirmation = page.getByRole('dialog', {
+      name: 'Confirm Amazon attachments',
+    });
+    await expect(confirmation).toContainText('Total transactions: 4');
+    await page.screenshot({
+      path: test.info().outputPath('fin135-confirm.png'),
+    });
+    await confirmation.getByRole('button', { name: 'Cancel' }).click();
+    expect(await readFixtureTransactions()).toEqual(beforeReview);
+    await results.getByRole('button', { name: /Attach selected/ }).click();
+    await confirmation
+      .getByRole('button', { name: 'Confirm attachments' })
+      .click();
+    await expect(page.getByText('4 transactions updated.')).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath('fin135-success.png'),
+    });
+    expect(
+      (await readFixtureTransactions()).filter(row =>
+        row.notes?.includes('[Amazon '),
+      ),
+    ).toHaveLength(4);
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(page.getByText('Amazon attachments undone.')).toBeVisible();
+    expect(await readFixtureTransactions()).toEqual(beforeReview);
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
-    await page.getByRole('button', { name: 'Discard and leave' }).click();
     await expect(page.getByText('FIN134 fixture conflict')).toBeVisible();
     await expect(page.getByText('Old product', { exact: false })).toBeVisible();
     expect(await readFixtureTransactions()).toEqual(beforeReview);
@@ -453,7 +478,7 @@ test.describe('Accounts', () => {
     await expect(results.getByText('Synthetic kitchen tools')).toBeVisible();
     await expect(
       results.getByRole('button', { name: /Attach selected/ }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await page.screenshot({
       path: test.info().outputPath('amazon-matches.png'),
     });

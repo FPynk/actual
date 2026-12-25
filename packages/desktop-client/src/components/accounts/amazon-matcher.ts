@@ -2,6 +2,7 @@ import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
 
 import type { AmazonExport } from './amazon-export';
 import { parseAmazonNotes, planAmazonNoteUpdate } from './amazon-notes';
+import type { AmazonAttachmentSnapshot } from './amazon-notes';
 
 type AmazonTransaction = {
   id: string;
@@ -10,6 +11,7 @@ type AmazonTransaction = {
   account: string;
   amount: number;
   currency: string;
+  snapshot?: AmazonAttachmentSnapshot;
 };
 
 type AmazonNotesLookup = {
@@ -397,8 +399,8 @@ export function matchAmazonTransactions(
   }
 
   return amazonTransactions.map(
-    ({ id, date, payee, account, amount, currency }) => {
-      const row = { id, date, payee, account, amount, currency };
+    ({ id, date, payee, account, amount, currency, snapshot }) => {
+      const row = { id, date, payee, account, amount, currency, snapshot };
       if (notesIndex.attachedTransactionIds.has(id)) {
         const currentNotes = notesIndex.notesByTransaction?.get(id);
         const parsed = parseAmazonNotes(currentNotes);

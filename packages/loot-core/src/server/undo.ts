@@ -158,6 +158,43 @@ export async function undo() {
   }
 }
 
+export async function undoAmazonAttachmentBatch(token: string) {
+  if (typeof token !== 'string' || !token) return false;
+  let start = CURSOR;
+  while (start > 0 && MESSAGE_HISTORY[start].type !== 'marker') start--;
+  const marker = MESSAGE_HISTORY[start];
+  if (
+    start === CURSOR ||
+    marker.type !== 'marker' ||
+    !marker.meta ||
+    typeof marker.meta !== 'object' ||
+    !('amazonBatchId' in marker.meta) ||
+    marker.meta.amazonBatchId !== token
+  ) {
+    return false;
+  }
+  const entries = MESSAGE_HISTORY.slice(start + 1, CURSOR + 1);
+  const db = await import('#server/db');
+  for (const entry of entries) {
+    if (entry.type !== 'messages') return false;
+    for (const message of entry.messages) {
+      if (message.dataset !== 'transactions' || message.column !== 'notes') {
+        return false;
+      }
+      const current = await db.getTransaction(message.row);
+      if (
+        !current ||
+        current.tombstone ||
+        (current.notes ?? null) !== (message.value ?? null)
+      ) {
+        return false;
+      }
+    }
+  }
+  await undo();
+  return true;
+}
+
 function undoMessage(message, oldData) {
   const oldItem = getIn(oldData, [message.dataset, message.row]);
   if (oldItem) {

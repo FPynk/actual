@@ -9,6 +9,7 @@ import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
 import { FinancialText } from '#components/FinancialText';
 
 import type { AmazonReviewOption, AmazonReviewRow } from './amazon-matcher';
+import type { AmazonAttachmentSelection } from './amazon-notes';
 import { AmazonReviewResolution } from './AmazonReviewResolution';
 
 export type AmazonReviewSelection = {
@@ -19,7 +20,9 @@ export type AmazonReviewSelection = {
 type AmazonMatchReviewProps = {
   rows: readonly AmazonReviewRow[];
   onSelectionChange?: (selection: AmazonReviewSelection) => void;
-  onAttachSelected?: (selection: AmazonReviewSelection) => void;
+  onAttachSelected?: (
+    selection: AmazonReviewSelection & { entries: AmazonAttachmentSelection[] },
+  ) => void;
 };
 
 type Filter = AmazonReviewRow['status'] | 'all';
@@ -496,7 +499,65 @@ export function AmazonMatchReview({
         <Button
           variant="primary"
           isDisabled={!selectedIds.length || !onAttachSelected}
-          onPress={() => onAttachSelected?.(selection)}
+          onPress={() => {
+            const entries = rows.flatMap(row => {
+              const option = selectedOption(row);
+              if (!option || !row.snapshot || deselected.has(row.id)) return [];
+              if (
+                option.kind === 'purchase' &&
+                (!option.lineTotals ||
+                  option.lineTotals.length !== option.products.length ||
+                  option.lineTotals.some(
+                    value =>
+                      !/^\d+(?:\.\d+)?$/.test(value) ||
+                      !Number.isFinite(Number(value)),
+                  ))
+              ) {
+                return [];
+              }
+              const format = (amount: number) =>
+                new Intl.NumberFormat('en-US', {
+                  style: 'currency',
+                  currency: row.currency,
+                }).format(amount / 10 ** getDecimalPlaces(row.currency));
+              const details =
+                option.kind === 'purchase'
+                  ? {
+                      kind: 'purchase' as const,
+                      orderId: option.orderId,
+                      items: option.products.map((productName, index) => ({
+                        productName,
+                        lineTotal: format(
+                          Number(option.lineTotals?.[index]) *
+                            10 ** getDecimalPlaces(row.currency),
+                        ),
+                      })),
+                    }
+                  : {
+                      kind: 'refund' as const,
+                      orderId: option.orderId,
+                      refundAmount: format(option.amount),
+                      originalItems: option.products,
+                    };
+              return [
+                {
+                  snapshot: row.snapshot,
+                  details,
+                  replace: row.status === 'previously-attached',
+                  ...(option.kind === 'refund'
+                    ? {
+                        refundIdentity: {
+                          date: option.date,
+                          currency: row.currency,
+                          amount: option.amount,
+                        },
+                      }
+                    : {}),
+                },
+              ];
+            });
+            onAttachSelected?.({ ...selection, entries });
+          }}
         >
           {t('Attach selected ({{count}})', { count: selectedIds.length })}
         </Button>

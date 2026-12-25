@@ -9,7 +9,7 @@ import { createSchedule, updateSchedule } from '#server/schedules/app';
 import { getServer } from '#server/server-config';
 import { batchMessages } from '#server/sync';
 import { mergeTransactions } from '#server/transactions/merge';
-import { undoable, withUndo } from '#server/undo';
+import { undoable, undoAmazonAttachmentBatch, withUndo } from '#server/undo';
 import {
   withFinanceReviewDecision,
   withoutFinanceReviewDecision,
@@ -45,6 +45,7 @@ import type {
   TransactionEntity,
 } from '#types/models';
 
+import { applyAmazonAttachments } from './amazon-attachments';
 import { applyFinanceCategorization } from './categorization';
 import {
   listNativeReconciliationCandidates,
@@ -65,6 +66,8 @@ export function isReconciliationDecision(
 }
 
 export type FinanceHandlers = {
+  'finance/amazon-attachments-apply': typeof applyAmazonAttachments;
+  'finance/amazon-attachments-undo': typeof undoAmazonAttachments;
   'finance/reconciliation-list': typeof listNativeReconciliationCandidates;
   'finance/reconciliation-decide': typeof decideNativeReconciliationCandidate;
   'finance/reconciliation-merge-batch': typeof mergeNativeReconciliationBatch;
@@ -362,6 +365,12 @@ async function applyNativeReconciliationBatch(
 }
 
 export const app = createApp<FinanceHandlers>();
+
+app.method('finance/amazon-attachments-apply', mutator(applyAmazonAttachments));
+async function undoAmazonAttachments({ token }: { token: string }) {
+  return { undone: await undoAmazonAttachmentBatch(token) };
+}
+app.method('finance/amazon-attachments-undo', mutator(undoAmazonAttachments));
 
 app.method('finance/reconciliation-list', listNativeReconciliationCandidates);
 app.method(

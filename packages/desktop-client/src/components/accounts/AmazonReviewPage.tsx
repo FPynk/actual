@@ -6,6 +6,7 @@ import { Button } from '@actual-app/components/button';
 import { styles } from '@actual-app/components/styles';
 import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
+import { send } from '@actual-app/core/platform/client/connection';
 import type { Query } from '@actual-app/core/shared/query';
 
 import { useFormat } from '#hooks/useFormat';
@@ -16,6 +17,7 @@ import { aqlQuery } from '#queries/aqlQuery';
 
 import type { AmazonExport } from './amazon-export';
 import type { AmazonReviewRow } from './amazon-matcher';
+import type { AmazonAttachmentSelection } from './amazon-notes';
 import {
   findAmazonRegisterMatches,
   getAmazonRegisterScope,
@@ -56,7 +58,14 @@ export function AmazonReviewPage({
 type MatchStage =
   | { status: 'matching'; filename: string }
   | { status: 'error' }
-  | { status: 'results'; filename: string; rows: AmazonReviewRow[] };
+  | { status: 'results'; filename: string; rows: AmazonReviewRow[] }
+  | {
+      status: 'success';
+      filename: string;
+      count: number;
+      replacements: number;
+      token: string;
+    };
 
 function AmazonReviewSession({
   accountId,
@@ -78,6 +87,13 @@ function AmazonReviewSession({
   const [total, setTotal] = useState<number | 'error'>();
   const [stage, setStage] = useState<MatchStage>();
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmation, setConfirmation] = useState<{
+    entries: AmazonAttachmentSelection[];
+    hiddenCount: number;
+  }>();
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState('');
+  const applyingRef = useRef(false);
   const activeRun = useRef<AbortController | undefined>(undefined);
 
   useEffect(() => {
@@ -100,16 +116,20 @@ function AmazonReviewSession({
   useEffect(() => () => activeRun.current?.abort(), []);
 
   const isReviewing =
+    stage?.status === 'results' ||
+    stage?.status === 'matching' ||
+    stage?.status === 'success';
+  const hasUnconfirmedWork =
     stage?.status === 'results' || stage?.status === 'matching';
   useEffect(() => {
-    if (!isReviewing) return;
+    if (!hasUnconfirmedWork) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', warnBeforeUnload);
     return () => window.removeEventListener('beforeunload', warnBeforeUnload);
-  }, [isReviewing]);
+  }, [hasUnconfirmedWork]);
 
   async function findMatches(
     data: AmazonExport,
@@ -147,6 +167,48 @@ function AmazonReviewSession({
     setStage(undefined);
   }
 
+  async function confirmAttachments() {
+    if (!confirmation || stage?.status !== 'results' || applyingRef.current) {
+      return;
+    }
+    applyingRef.current = true;
+    setApplying(true);
+    setApplyError('');
+    const token = crypto.randomUUID();
+    try {
+      const result = await send('finance/amazon-attachments-apply', {
+        selections: confirmation.entries,
+        token,
+      });
+      if (result.status !== 'applied') {
+        setApplyError(
+          t(
+            'The selection is stale or conflicts with existing Amazon details. No transactions were changed. Return to Accounts and start a new review.',
+          ),
+        );
+        return;
+      }
+      setConfirmation(undefined);
+      setStage({
+        status: 'success',
+        filename: stage.filename,
+        count: result.count,
+        replacements: confirmation.entries.filter(entry => entry.replace)
+          .length,
+        token,
+      });
+    } catch {
+      setApplyError(
+        t(
+          'Could not verify the result. Refresh and check transaction Notes before retrying.',
+        ),
+      );
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
+    }
+  }
+
   return (
     <View style={styles.page}>
       <View
@@ -162,7 +224,9 @@ function AmazonReviewSession({
         <View style={{ alignItems: 'flex-start' }}>
           <Button
             variant="bare"
-            onPress={() => (isReviewing ? setConfirmLeave(true) : navigate(-1))}
+            onPress={() =>
+              hasUnconfirmedWork ? setConfirmLeave(true) : navigate(-1)
+            }
           >
             <Trans>Back to Accounts</Trans>
           </Button>
@@ -252,7 +316,23 @@ function AmazonReviewSession({
         )}
         {stage?.status === 'results' &&
           (stage.rows.length ? (
-            <AmazonMatchReview rows={stage.rows} />
+            <AmazonMatchReview
+              rows={stage.rows}
+              onAttachSelected={({
+                selectedIds: ids,
+                entries,
+                hiddenCount,
+              }) => {
+                if (entries.length !== ids.length) {
+                  setApplyError(
+                    t('Some selections are unavailable. Start a new review.'),
+                  );
+                  return;
+                }
+                setApplyError('');
+                setConfirmation({ entries, hiddenCount });
+              }}
+            />
           ) : (
             <View style={{ gap: 12 }}>
               <output>
@@ -268,7 +348,145 @@ function AmazonReviewSession({
               </Button>
             </View>
           ))}
+        {applyError && !confirmation && <div role="alert">{applyError}</div>}
+        {stage?.status === 'success' && (
+          <View style={{ gap: 12 }}>
+            <output>
+              {t('{{count}} transactions updated.', { count: stage.count })}
+            </output>
+            <div>
+              {t(
+                '{{newCount}} new attachments · {{replacements}} replacements',
+                {
+                  newCount: stage.count - stage.replacements,
+                  replacements: stage.replacements,
+                },
+              )}
+            </div>
+            <div>
+              <Trans>
+                Undo restores the previous notes for the whole batch, provided
+                they have not changed since.
+              </Trans>
+            </div>
+            <Button
+              onPress={async () => {
+                if (applyingRef.current) return;
+                applyingRef.current = true;
+                setApplying(true);
+                try {
+                  const result = await send('finance/amazon-attachments-undo', {
+                    token: stage.token,
+                  });
+                  setApplyError(
+                    result.undone
+                      ? t('Amazon attachments undone.')
+                      : t(
+                          'Undo is no longer available because the latest change is different.',
+                        ),
+                  );
+                  setStage(undefined);
+                } catch {
+                  setApplyError(
+                    t(
+                      'Could not verify whether undo completed. Check transaction Notes before retrying.',
+                    ),
+                  );
+                } finally {
+                  applyingRef.current = false;
+                  setApplying(false);
+                }
+              }}
+              isDisabled={applying}
+            >
+              <Trans>Undo</Trans>
+            </Button>
+          </View>
+        )}
       </View>
+      {confirmation && (
+        <ModalOverlay
+          isOpen
+          onOpenChange={open => {
+            if (!open && !applying) setConfirmation(undefined);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 3000,
+            display: 'grid',
+            placeItems: 'center',
+            backgroundColor: `color-mix(in srgb, ${theme.pageBackground} 70%, transparent)`,
+          }}
+        >
+          <Modal isDismissable={!applying}>
+            <Dialog
+              aria-label={t('Confirm Amazon attachments')}
+              style={{
+                backgroundColor: theme.modalBackground,
+                color: theme.pageText,
+                borderRadius: 8,
+                padding: 20,
+                maxWidth: 'min(480px, 90vw)',
+              }}
+            >
+              <h2>
+                <Trans>Confirm Amazon attachments</Trans>
+              </h2>
+              <p>
+                {t('New attachments: {{count}}', {
+                  count: confirmation.entries.filter(entry => !entry.replace)
+                    .length,
+                })}
+              </p>
+              <p>
+                {t('Replacements: {{count}}', {
+                  count: confirmation.entries.filter(entry => entry.replace)
+                    .length,
+                })}
+              </p>
+              <p>
+                {t(
+                  'Total transactions: {{count}} · Hidden by filters: {{hidden}}',
+                  {
+                    count: confirmation.entries.length,
+                    hidden: confirmation.hiddenCount,
+                  },
+                )}
+              </p>
+              <p>
+                <Trans>
+                  Your personal Notes, amounts, payees and categories remain
+                  unchanged.
+                </Trans>
+              </p>
+              {applyError && <div role="alert">{applyError}</div>}
+              <View
+                style={{
+                  flexDirection: 'row',
+                  justifyContent: 'flex-end',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <Button
+                  isDisabled={applying}
+                  onPress={() => setConfirmation(undefined)}
+                >
+                  <Trans>Cancel</Trans>
+                </Button>{' '}
+                <Button
+                  variant="primary"
+                  isDisabled={applying}
+                  onPress={() => void confirmAttachments()}
+                >
+                  <Trans>Confirm attachments</Trans>
+                </Button>
+              </View>
+            </Dialog>
+          </Modal>
+        </ModalOverlay>
+      )}
       {confirmLeave && (
         <ModalOverlay
           isOpen

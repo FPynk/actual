@@ -198,6 +198,7 @@ test('passes the entire selection only on an enabled attach press', async () => 
   expect(onAttachSelected).toHaveBeenCalledExactlyOnceWith({
     selectedIds: ['kitchen', 'charger'],
     hiddenCount: 1,
+    entries: [],
   });
   await user.click(screen.getByRole('button', { name: 'Deselect all' }));
   expect(
