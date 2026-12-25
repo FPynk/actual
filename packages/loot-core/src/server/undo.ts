@@ -2,6 +2,11 @@
 import { Timestamp } from '@actual-app/crdt';
 
 import * as connection from '#platform/server/connection';
+import {
+  buildAmazonNotesIndex,
+  findAmazonPurchaseConflicts,
+  parseAmazonNotes,
+} from '#shared/amazon-notes';
 import { getIn } from '#shared/util';
 import type { HandlerFunctions } from '#types/handlers';
 
@@ -130,20 +135,26 @@ async function applyUndoAction(messages, meta, undoTag) {
 
 export async function undo() {
   const end = CURSOR;
-  CURSOR = Math.max(CURSOR - 1, 0);
+  let nextCursor = Math.max(CURSOR - 1, 0);
 
   // Walk back to the nearest marker
-  while (CURSOR > 0 && MESSAGE_HISTORY[CURSOR].type !== 'marker') {
-    CURSOR--;
+  while (nextCursor > 0 && MESSAGE_HISTORY[nextCursor].type !== 'marker') {
+    nextCursor--;
   }
 
-  const meta = MESSAGE_HISTORY[CURSOR].meta;
-  const start = Math.max(CURSOR, 0);
+  const meta = MESSAGE_HISTORY[nextCursor].meta;
+  const start = Math.max(nextCursor, 0);
   const entries = MESSAGE_HISTORY.slice(start, end + 1).filter(
     (entry): entry is MessagesMessage => entry.type === 'messages',
   );
 
   if (entries.length > 0) {
+    if (isAmazonBatch(meta) && !(await amazonNotesMatch(entries, false))) {
+      throw new Error(
+        'Amazon attachment undo refused because transaction notes changed.',
+      );
+    }
+    CURSOR = nextCursor;
     const toApply = entries
       .reduce((acc, entry) => {
         return acc.concat(
@@ -155,7 +166,67 @@ export async function undo() {
       .reverse();
 
     await applyUndoAction(toApply, meta, entries[0].undoTag);
+  } else {
+    CURSOR = nextCursor;
   }
+}
+
+function isAmazonBatch(meta: unknown) {
+  return Boolean(meta && typeof meta === 'object' && 'amazonBatchId' in meta);
+}
+
+async function amazonNotesMatch(
+  entries: MessagesMessage[],
+  beforeApply: boolean,
+) {
+  const db = await import('#server/db');
+  const purchases: Array<{
+    transactionId: string;
+    kind: 'purchase';
+    orderId: string;
+  }> = [];
+  for (const entry of entries) {
+    for (const message of entry.messages) {
+      if (message.dataset !== 'transactions' || message.column !== 'notes') {
+        return false;
+      }
+      const current = await db.getTransaction(message.row);
+      const expected = beforeApply
+        ? undoMessage(message, entry.oldData)?.value
+        : message.value;
+      if (
+        !current ||
+        current.tombstone ||
+        (current.notes ?? null) !== (expected ?? null)
+      ) {
+        return false;
+      }
+      if (beforeApply) {
+        if (typeof message.value !== 'string') return false;
+        const parsed = parseAmazonNotes(message.value);
+        if (parsed.status !== 'attached') return false;
+        if (parsed.block.kind === 'purchase') {
+          purchases.push({
+            transactionId: message.row,
+            kind: 'purchase',
+            orderId: parsed.block.orderId,
+          });
+        }
+      }
+    }
+  }
+  if (beforeApply && purchases.length) {
+    const existing = await db.all<{ id: string; notes: string | null }>(
+      'SELECT id, notes FROM v_transactions WHERE tombstone = 0',
+    );
+    if (
+      findAmazonPurchaseConflicts(buildAmazonNotesIndex(existing), purchases)
+        .size
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export async function undoAmazonAttachmentBatch(token: string) {
@@ -250,22 +321,28 @@ export async function redo() {
       : null;
 
   const start = CURSOR;
-  CURSOR = Math.min(CURSOR + 1, MESSAGE_HISTORY.length - 1);
+  let nextCursor = Math.min(CURSOR + 1, MESSAGE_HISTORY.length - 1);
 
   // Walk forward to the nearest marker
   while (
-    CURSOR < MESSAGE_HISTORY.length - 1 &&
-    MESSAGE_HISTORY[CURSOR].type !== 'marker'
+    nextCursor < MESSAGE_HISTORY.length - 1 &&
+    MESSAGE_HISTORY[nextCursor].type !== 'marker'
   ) {
-    CURSOR++;
+    nextCursor++;
   }
 
-  const end = CURSOR;
+  const end = nextCursor;
   const entries = MESSAGE_HISTORY.slice(start + 1, end + 1).filter(
     (entry): entry is MessagesMessage => entry.type === 'messages',
   );
 
   if (entries.length > 0) {
+    if (isAmazonBatch(meta) && !(await amazonNotesMatch(entries, true))) {
+      throw new Error(
+        'Amazon attachment redo refused because transaction notes changed.',
+      );
+    }
+    CURSOR = nextCursor;
     const toApply = entries.reduce((acc, entry) => {
       return acc
         .concat(entry.messages)
@@ -273,6 +350,8 @@ export async function redo() {
     }, []);
 
     await applyUndoAction(toApply, meta, entries[entries.length - 1].undoTag);
+  } else {
+    CURSOR = nextCursor;
   }
 }
 

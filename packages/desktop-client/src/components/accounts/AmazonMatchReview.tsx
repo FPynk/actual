@@ -509,7 +509,7 @@ export function AmazonMatchReview({
                   option.lineTotals.length !== option.products.length ||
                   option.lineTotals.some(
                     value =>
-                      !/^\d+(?:\.\d+)?$/.test(value) ||
+                      !/^-?\d+(?:\.\d+)?$/.test(value) ||
                       !Number.isFinite(Number(value)),
                   ))
               ) {

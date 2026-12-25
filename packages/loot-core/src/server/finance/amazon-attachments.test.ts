@@ -1,6 +1,6 @@
 import * as db from '#server/db';
 import { runHandler, runMutator } from '#server/mutators';
-import { clearUndo } from '#server/undo';
+import { clearUndo, redo, undo } from '#server/undo';
 
 import { app } from './app';
 
@@ -142,6 +142,54 @@ test('refuses undo if a newer non-undoable notes edit was received', async () =>
     }),
   ).toEqual({ undone: false });
   expect((await db.getTransaction('one')).notes).toBe('newer personal edit');
+});
+
+test('normal Undo refuses to overwrite newer synced notes without moving history', async () => {
+  await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    token,
+    selections: [selection('one', 'order-one')],
+  });
+  await runMutator(() =>
+    db.updateTransaction({ id: 'one', notes: 'newer edit' }),
+  );
+  await expect(runMutator(() => undo())).rejects.toThrow('undo refused');
+  expect((await db.getTransaction('one')).notes).toBe('newer edit');
+});
+
+test('normal Redo refuses newer notes and an order attached elsewhere', async () => {
+  await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    token,
+    selections: [selection('one', 'order-one')],
+  });
+  await runMutator(() => undo());
+  await runMutator(() =>
+    db.updateTransaction({ id: 'one', notes: 'newer edit' }),
+  );
+  await expect(runMutator(() => redo())).rejects.toThrow('redo refused');
+  await runMutator(() =>
+    db.updateTransaction({ id: 'one', notes: 'personal' }),
+  );
+  await runMutator(() =>
+    db.updateTransaction({
+      id: 'two',
+      notes: '[Amazon Order: order-one]\n- Item ($5.00)\n[/Amazon]',
+    }),
+  );
+  await expect(runMutator(() => redo())).rejects.toThrow('redo refused');
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test('normal Undo and Redo restore an unchanged Amazon batch', async () => {
+  await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    token,
+    selections: [selection('one', 'order-one')],
+  });
+  await runMutator(() => undo());
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toContain(
+    '[Amazon Order: order-one]',
+  );
 });
 
 test('rejects a replacement that changes the attached order identity', async () => {
