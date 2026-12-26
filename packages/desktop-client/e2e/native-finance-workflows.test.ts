@@ -1443,15 +1443,6 @@ test.describe('Native finance workflows', () => {
     const lockedUncategorizedRow = rowForPayee(lockedUncategorized);
     const lockedCategorizedRow = rowForPayee(lockedCategorized);
     const unlockedRow = rowForPayee(unlocked);
-    await lockedUncategorizedRow.getByTestId('cleared').click();
-    await lockedCategorizedRow.getByTestId('cleared').click();
-    await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
-    await page
-      .locator('[data-popover]')
-      .getByRole('button', { name: 'Reconcile', exact: true })
-      .click();
-    await page.getByRole('button', { name: 'Lock transactions' }).click();
-
     const readLockedTransactionFields = () =>
       page.evaluate(async notes => {
         const { data } = await window.$query(
@@ -1472,6 +1463,29 @@ test.describe('Native finance workflows', () => {
         );
         return data;
       }, lockedTransactionNotes);
+    await lockedUncategorizedRow
+      .getByTestId('cleared')
+      .getByTestId('cell-button')
+      .click();
+    await expect.poll(readLockedTransactionFields).toMatchObject([
+      { amount: -1234, cleared: true, reconciled: false },
+      { amount: -2500, cleared: false, reconciled: false },
+    ]);
+    await lockedCategorizedRow
+      .getByTestId('cleared')
+      .getByTestId('cell-button')
+      .click();
+    await expect.poll(readLockedTransactionFields).toMatchObject([
+      { amount: -1234, cleared: true, reconciled: false },
+      { amount: -2500, cleared: true, reconciled: false },
+    ]);
+    await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
+    await page
+      .locator('[data-popover]')
+      .getByRole('button', { name: 'Reconcile', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'Lock transactions' }).click();
+
     await expect.poll(readLockedTransactionFields).toMatchObject([
       { amount: -1234, cleared: true, reconciled: true },
       { amount: -2500, cleared: true, reconciled: true },

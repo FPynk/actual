@@ -1138,21 +1138,27 @@ function CustomReportInner({
               <View
                 style={{
                   padding: 10,
-                  minWidth: isNarrowWidth ? undefined : 300,
                   textAlign: 'center',
-                  width: isNarrowWidth ? '100%' : undefined,
+                  width: isNarrowWidth ? '100%' : 300,
+                  flexShrink: 0,
                 }}
               >
                 {viewSummary && (
-                  <ReportSummary
-                    startDate={startDate}
-                    endDate={endDate}
-                    balanceTypeOp={balanceTypeOp}
-                    data={data}
-                    interval={interval}
-                    intervalsCount={averageIntervalsCount}
-                    expenditureMetrics={expenditureMetrics}
-                  />
+                  <View
+                    style={
+                      isNarrowWidth ? undefined : { flex: 1, overflowY: 'auto' }
+                    }
+                  >
+                    <ReportSummary
+                      startDate={startDate}
+                      endDate={endDate}
+                      balanceTypeOp={balanceTypeOp}
+                      data={data}
+                      interval={interval}
+                      intervalsCount={averageIntervalsCount}
+                      expenditureMetrics={expenditureMetrics}
+                    />
+                  </View>
                 )}
                 {viewLegend && (
                   <ReportLegend

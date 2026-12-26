@@ -295,6 +295,7 @@ export function ReportSummary({
     <View
       style={{
         flexDirection: 'column',
+        flexShrink: 0,
         marginBottom: 10,
       }}
     >

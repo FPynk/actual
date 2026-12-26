@@ -676,7 +676,10 @@ test.describe('Reports', () => {
         await page.keyboard.press('Escape');
 
         const content = page.locator('#custom-report-content');
-        const chart = content.locator('.recharts-wrapper');
+        const chart = content
+          .locator(':scope > div')
+          .first()
+          .locator('.recharts-wrapper');
         await expect(chart).toBeVisible();
         const originalHeight = await chart.evaluate(el => el.clientHeight);
 
