@@ -522,6 +522,8 @@ Before committing changes, ensure:
 
 ## Pull Request Guidelines
 
+Before opening a PR, agents must use `$actual-local-checks` to run the applicable local checks and report any checks that were skipped or blocked. Local results do not replace required GitHub checks.
+
 See [PR and Commit Rules](.github/agents/pr-and-commit-rules.md) for complete PR creation rules, including the PR description format and the GitHub comment/review/issue 🤖 prefix.
 
 ## Code Review Guidelines
