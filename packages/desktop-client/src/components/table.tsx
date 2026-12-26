@@ -455,12 +455,14 @@ type CustomCellProps = Omit<ComponentProps<typeof Cell>, 'children'> & {
   children?: (props: CustomCellRenderProps) => ReactNode;
   onUpdate?: (value: string) => void;
   onBlur?: (ev: UIEvent<unknown>) => void;
+  saveOnBlurAndKeyDown?: boolean;
 };
 export function CustomCell({
   value: defaultValue,
   children,
   onUpdate,
   onBlur,
+  saveOnBlurAndKeyDown = true,
   ...props
 }: CustomCellProps) {
   const [value, setValue] = useState(defaultValue);
@@ -476,13 +478,13 @@ export function CustomCell({
     // the app unfocuses, and it's unintuitive to save the value since
     // the input will be focused again when the app regains focus
     if (document.hasFocus()) {
-      onUpdate?.(value);
+      if (saveOnBlurAndKeyDown) onUpdate?.(value);
       fireBlur(onBlur, e);
     }
   }
 
   function onKeyDown(e: KeyboardEvent) {
-    if (shouldSaveFromKey(e)) {
+    if (saveOnBlurAndKeyDown && shouldSaveFromKey(e)) {
       onUpdate?.(value);
     }
   }

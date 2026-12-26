@@ -1657,6 +1657,7 @@ const Transaction = memo(function Transaction({
             key={columnId}
             /* Date field for non-child transaction */
             name="date"
+            saveOnBlurAndKeyDown={false}
             width={110}
             textAlign="flex"
             exposed={focusedField === 'date'}

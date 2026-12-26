@@ -757,6 +757,34 @@ describe('Transactions', () => {
     // await userEvent.type(input, '{Shift>}[Enter]{/Shift}');
   });
 
+  test.each(['Enter', 'Tab'])(
+    'saves the latest date when %s immediately follows an edit',
+    async key => {
+      const transactions = generateTransactions(5);
+      transactions[0].date = '2017-01-01';
+      const onTransactionsChange = vi.fn();
+      const { container } = renderTransactions({
+        transactions,
+        onTransactionsChange,
+      });
+      const input = await editField(container, 'date', 0);
+      fireEvent.change(input, { target: { value: '01/02/2017' } });
+      act(() => {
+        fireEvent.change(input, { target: { value: '01/03/2017' } });
+        fireEvent.keyDown(input, { key });
+      });
+      await waitFor(() => {
+        expect(onTransactionsChange).toHaveBeenCalled();
+        expect(onTransactionsChange.mock.lastCall?.[0][0].date).toBe(
+          '2017-01-03',
+        );
+      });
+      expect(
+        onTransactionsChange.mock.calls.map(([items]) => items[0].date),
+      ).not.toContain('2017-01-02');
+    },
+  );
+
   test('tab leaves the table when nothing is being edited', async () => {
     const { container } = renderTransactions();
     const table = container.querySelector<HTMLElement>(
