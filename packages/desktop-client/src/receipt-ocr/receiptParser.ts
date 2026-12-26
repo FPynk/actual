@@ -79,8 +79,9 @@ export function createReceiptOcrDraft(
   if (!merchant.value) warnings.add('missing-merchant');
   if (!date.purchaseDate) warnings.add('missing-date');
   if (!total) warnings.add('missing-total');
-  if (lines.length > 0 && transcriptConfidence < 0.7)
+  if (lines.length > 0 && transcriptConfidence < 0.7) {
     warnings.add('low-confidence-ocr');
+  }
   return {
     boxes: lines.map(line => ({
       confidence: line.confidence,
@@ -390,8 +391,9 @@ function parseDate(
   let year: number;
   let month: number;
   let day: number;
-  if (/^\d{4}/.test(value)) [year, month, day] = numbers;
-  else {
+  if (/^\d{4}/.test(value)) {
+    [year, month, day] = numbers;
+  } else {
     const [first, second, rawYear] = numbers;
     year =
       rawYear < 100
@@ -403,8 +405,11 @@ function parseDate(
       warnings.add('ambiguous-date');
       [month, day] =
         dateOrder === 'day-first' ? [second, first] : [first, second];
-    } else if (first > 12) [day, month] = [first, second];
-    else [month, day] = [first, second];
+    } else if (first > 12) {
+      [day, month] = [first, second];
+    } else {
+      [month, day] = [first, second];
+    }
   }
   if (
     year < 1900 ||
@@ -504,8 +509,9 @@ function truncateText(
 class WarningCollector {
   #warnings = new Set<string>();
   add(warning: string): void {
-    if (this.#warnings.size < maxWarnings)
+    if (this.#warnings.size < maxWarnings) {
       this.#warnings.add(truncateText(warning, 256));
+    }
   }
   values(): readonly string[] {
     return [...this.#warnings];

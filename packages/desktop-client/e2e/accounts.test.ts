@@ -196,7 +196,7 @@ test.describe('Accounts', () => {
     ).toBeDisabled();
   });
 
-  test('Amazon Review resolves ambiguous and manual matches without writing Notes', async () => {
+  test('Amazon Review confirms and undoes resolved matches', async () => {
     await page.evaluate(async () => {
       const account = (await window.$send('accounts-get')).find(
         row => row.name === 'Bank of America',
@@ -338,12 +338,60 @@ test.describe('Accounts', () => {
     await expect(results.getByRole('status')).toContainText('4 selected');
     await expect(
       results.getByRole('button', { name: /Attach selected/ }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await page.screenshot({
       path: test.info().outputPath('fin134-replacement.png'),
     });
+    await results.getByRole('button', { name: /Attach selected/ }).click();
+    const confirmation = page.getByRole('dialog', {
+      name: 'Confirm Amazon attachments',
+    });
+    await expect(confirmation).toContainText('Total transactions: 4');
+    await page.screenshot({
+      path: test.info().outputPath('fin135-confirm.png'),
+    });
+    await confirmation.getByRole('button', { name: 'Cancel' }).click();
+    expect(await readFixtureTransactions()).toEqual(beforeReview);
+    await page.evaluate(() => {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', {
+        value: undefined,
+        configurable: true,
+      });
+    });
+    await results.getByRole('button', { name: /Attach selected/ }).click();
+    await confirmation
+      .getByRole('button', { name: 'Confirm attachments' })
+      .click();
+    await expect(page.getByText('4 transactions updated.')).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath('fin135-success.png'),
+    });
+    expect(
+      (await readFixtureTransactions()).filter(row =>
+        row.notes?.includes('[Amazon '),
+      ),
+    ).toHaveLength(4);
+    const refundNotes = (await readFixtureTransactions()).find(
+      row => row.amount === 500,
+    )?.notes;
+    expect(refundNotes).toContain('Refund date: 2026-12-01');
+    expect(refundNotes).toContain('Refund amount: USD 5.00');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(page.getByText('Amazon attachments undone.')).toBeVisible();
+    expect(await readFixtureTransactions()).toEqual(beforeReview);
+    await page.keyboard.press('Control+Shift+z');
+    await expect
+      .poll(
+        async () =>
+          (await readFixtureTransactions()).filter(row =>
+            row.notes?.includes('[Amazon '),
+          ).length,
+      )
+      .toBe(4);
+    await page.keyboard.press('Control+z');
+    await expect.poll(readFixtureTransactions).toEqual(beforeReview);
+    await page.screenshot({ path: test.info().outputPath('fin135-redo.png') });
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
-    await page.getByRole('button', { name: 'Discard and leave' }).click();
     await expect(page.getByText('FIN134 fixture conflict')).toBeVisible();
     await expect(page.getByText('Old product', { exact: false })).toBeVisible();
     expect(await readFixtureTransactions()).toEqual(beforeReview);
@@ -453,7 +501,7 @@ test.describe('Accounts', () => {
     await expect(results.getByText('Synthetic kitchen tools')).toBeVisible();
     await expect(
       results.getByRole('button', { name: /Attach selected/ }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await page.screenshot({
       path: test.info().outputPath('amazon-matches.png'),
     });
@@ -487,6 +535,7 @@ test.describe('Accounts', () => {
 
     accountPage = await navigation.goToAccountPage('All accounts');
     await accountPage.waitFor();
+    await expect(search).toHaveValue('');
     await search.fill('FIN133 fixture');
     await expect(
       page.getByText('FIN133 fixture - not Amazon').first(),
@@ -494,6 +543,7 @@ test.describe('Accounts', () => {
     await expect(
       page.getByText('FIN133 fixture - keep my note', { exact: true }),
     ).toHaveCount(0);
+    await expect(search).toHaveValue('FIN133 fixture');
     await upload();
     await expect(
       page.getByText('All Accounts · Transactions in scope: 162'),

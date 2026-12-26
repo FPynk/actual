@@ -10,6 +10,7 @@ export type {
   ExtractReceiptTextOptions,
   ReceiptLineItem,
   ReceiptOcrClient,
+  ReceiptOcrCorrection,
   ReceiptOcrDraft,
   ReceiptOcrLine,
   ReceiptOcrPoint,

@@ -560,6 +560,9 @@ test.describe('Browser storage', () => {
     await expect(
       dialog.getByRole('button', { name: 'Remove from this device' }),
     ).toHaveCount(0);
+    await expect(
+      dialog.getByText(/not letting Actual use its private file system/),
+    ).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(fileList.getByText('Test Budget')).toBeVisible();

@@ -26,7 +26,7 @@ jobs:
       && startsWith(github.event.context, 'netlify/')
       && endsWith(github.event.context, '/deploy-preview')
       && startsWith(github.event.target_url, 'https://deploy-preview-')
-    runs-on: depot-ubuntu-latest
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       deployments: write

@@ -131,7 +131,7 @@ export function AmazonReviewResolution({
           </p>
         )}
         {available.map(option => {
-          const key = `${option.kind}:${option.orderId}:${option.date}:${option.amount}`;
+          const key = `${option.kind}:${option.orderId}:${option.refundDate ?? option.date}:${option.amount}:${option.currency ?? ''}`;
           const reserved = isReserved(option);
           const distance = Math.abs(
             (Date.parse(row.date) - Date.parse(option.date)) / 86_400_000,
@@ -150,7 +150,7 @@ export function AmazonReviewResolution({
                 {option.orderId}
               </strong>
               <div>
-                {option.date} · {format(option.amount)}
+                {option.refundDate ?? option.date} · {format(option.amount)}
                 {manual && Number.isFinite(distance)
                   ? ` · ${t('{{count}} days from order date', { count: distance })}`
                   : ''}

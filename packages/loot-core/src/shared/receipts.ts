@@ -1,9 +1,9 @@
+import { receiptLimits } from '#types/receipts';
 import type {
   ReceiptFieldConfidence,
   ReceiptLineItem,
   ReceiptReviewedDraft,
 } from '#types/receipts';
-import { receiptLimits } from '#types/receipts';
 
 const receiptDatePattern = /^\d{4}-\d{2}-\d{2}$/;
 const receiptTimePattern = /^\d{2}:\d{2}(?::\d{2})?$/;

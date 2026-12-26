@@ -135,6 +135,13 @@ describe('DeleteFileModal', () => {
       screen.queryByRole('button', { name: 'Remove from this device' }),
     ).not.toBeInTheDocument();
     expect(store.getState().modals.modalStack).toHaveLength(1);
+    expect(
+      screen.getByText(/not letting Actual use its private file system/),
+    ).toHaveFocus();
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(store.getState().modals.modalStack).toHaveLength(0),
+    );
   });
 
   it('says so when a delete fails', async () => {

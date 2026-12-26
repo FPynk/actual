@@ -130,8 +130,22 @@ export function OpenAIModelPicker({
       if (requestGeneration !== loadRequestGeneration.current) {
         return;
       }
+      if (!result || typeof result !== 'object') {
+        setPickerState({
+          status: 'error',
+          reason: 'invalid-provider-response',
+        });
+        return;
+      }
       if ('error' in result) {
         setPickerState({ status: 'error', reason: result.error });
+        return;
+      }
+      if (!Array.isArray(result.models)) {
+        setPickerState({
+          status: 'error',
+          reason: 'invalid-provider-response',
+        });
         return;
       }
       setPickerState({ status: 'ready', models: result.models });

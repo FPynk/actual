@@ -377,6 +377,22 @@ describe('OpenAIModelPicker', () => {
     ).toHaveAttribute('role', 'alert');
   });
 
+  it('shows an error instead of crashing on an invalid model response', async () => {
+    render(
+      <OpenAIModelPicker
+        loadModels={async () => ({ models: undefined as never })}
+        onChange={vi.fn()}
+        value="gpt-5.6-luna"
+      />,
+      { wrapper: TestProviders },
+    );
+    expect(
+      await screen.findByText(
+        'OpenAI returned an invalid model list. Try refreshing it.',
+      ),
+    ).toHaveAttribute('role', 'alert');
+  });
+
   it('does not claim the saved model is unavailable during a provider error', async () => {
     render(
       <OpenAIModelPicker

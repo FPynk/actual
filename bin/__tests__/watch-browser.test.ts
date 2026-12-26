@@ -29,7 +29,7 @@ const shellPath =
 
 async function runWatchBrowserFromCheckout(
   temporaryDirectoryPrefix: string,
-): Promise<void> {
+): Promise<string> {
   const temporaryDirectory = await mkdtemp(
     path.join(tmpdir(), temporaryDirectoryPrefix),
   );
@@ -60,7 +60,7 @@ async function runWatchBrowserFromCheckout(
       },
     );
 
-    expect(await readFile(outputFile, 'utf8')).toBe('');
+    return await readFile(outputFile, 'utf8');
   } finally {
     await rm(temporaryDirectory, { recursive: true, force: true });
   }
@@ -68,10 +68,10 @@ async function runWatchBrowserFromCheckout(
 
 describe('watch-browser', () => {
   it('starts yarn from a checkout path containing spaces', async () => {
-    await runWatchBrowserFromCheckout('watch browser ');
+    expect(await runWatchBrowserFromCheckout('watch browser ')).toBe('');
   });
 
   it('preserves non-spaced checkout path behavior', async () => {
-    await runWatchBrowserFromCheckout('watch-browser-');
+    expect(await runWatchBrowserFromCheckout('watch-browser-')).toBe('');
   });
 });

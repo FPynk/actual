@@ -12,6 +12,9 @@ type RegisterRow = {
   amount: number;
   payeeName: string | null;
   accountName: string | null;
+  account: string;
+  payee: string | null;
+  notes: string | null;
   starting_balance_flag?: boolean;
   transfer_id?: string | null;
   is_child?: boolean;
@@ -21,6 +24,9 @@ const fields = [
   'id',
   'date',
   'amount',
+  'account',
+  'payee',
+  'notes',
   'starting_balance_flag',
   'transfer_id',
   'is_child',
@@ -95,6 +101,15 @@ export async function findAmazonRegisterMatches({
         account: row.accountName ?? '',
         amount: row.amount,
         currency,
+        snapshot: {
+          id: row.id,
+          account: row.account,
+          date: row.date,
+          amount: row.amount,
+          payee: row.payee ?? null,
+          payeeName: row.payeeName ?? '',
+          notes: row.notes ?? null,
+        },
       })),
     data,
     buildAmazonNotesIndex(existingNotes),

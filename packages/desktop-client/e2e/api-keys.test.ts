@@ -31,6 +31,18 @@ for (const width of [1280, 375]) {
       }
       if (path === '/account/needs-bootstrap') data = { bootstrapped: true };
       if (path === '/account/validate') data = { validated: true };
+      if (path === '/finance/models') {
+        data = {
+          models: [
+            {
+              id: 'gpt-5.6-luna',
+              compatibility: 'compatible',
+              isRecommended: true,
+              reason: null,
+            },
+          ],
+        };
+      }
       if (path === '/sync/list-user-files') data = [];
       if (path === '/account/login-methods') {
         await route.fulfill({
@@ -84,7 +96,10 @@ for (const width of [1280, 375]) {
       width < 512 ? new MobileNavigation(page) : new Navigation(page);
     const settings = await navigation.goToSettingsPage();
     if (width < 512) await settings.goToSection('General');
-    await expect(page.getByRole('alert')).toBeVisible();
+    const apiKeysLoadError = page.getByText(
+      'Failed to load API keys. Please try again.',
+    );
+    await expect(apiKeysLoadError).toBeVisible();
     await expect(
       page.getByRole('button', { name: 'Add key', exact: true }),
     ).toBeDisabled();
@@ -95,7 +110,7 @@ for (const width of [1280, 375]) {
     await expect(
       page.getByRole('button', { name: 'Retry', exact: true }),
     ).toHaveCount(0);
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(apiKeysLoadError).toHaveCount(0);
     const section = page
       .getByRole('heading', { name: 'Security', exact: true })
       .locator('../..');

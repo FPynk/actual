@@ -25,6 +25,8 @@
       "default": "./src/payees/location-platform.ts"
     },
     "#queries": "./src/queries/index.ts",
+    "#receipt-ocr": "./src/receipt-ocr/index.ts",
+    "#receipt-ocr/*": "./src/receipt-ocr/*.ts",
     "#redux": "./src/redux/index.ts",
     "#reports": "./src/reports/index.ts",
     "#spreadsheet": "./src/spreadsheet/index.ts",
@@ -160,7 +162,8 @@
   "dependencies": {
     "@paddleocr/paddleocr-js": "0.4.2",
     "@zip.js/zip.js": "^2.25.1",
-    "csv-parse": "7.0.3"
+    "csv-parse": "^7.0.3",
+    "onnxruntime-web": "1.27.0"
   },
   "devDependencies": {
     "@actual-app/components": "workspace:*",

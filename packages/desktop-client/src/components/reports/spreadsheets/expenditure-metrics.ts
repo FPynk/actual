@@ -223,16 +223,12 @@ export function calculateExpenditureMetrics({
     total,
     averagePerDay: Math.round(total / dayCount),
     averagePerWeek: Math.round((total * 7) / dayCount),
-    averagePerMonth: Math.round((total * averageCalendarDaysPerMonth) / dayCount),
+    averagePerMonth: Math.round(
+      (total * averageCalendarDaysPerMonth) / dayCount,
+    ),
     medianExpense,
-    categoryBreakdown: getExpenditureBreakdown(
-      includedRows,
-      'categoryName',
-    ),
-    merchantBreakdown: getExpenditureBreakdown(
-      includedRows,
-      'merchantName',
-    ),
+    categoryBreakdown: getExpenditureBreakdown(includedRows, 'categoryName'),
+    merchantBreakdown: getExpenditureBreakdown(includedRows, 'merchantName'),
     monthOverMonth: getMonthOverMonth({
       startDate,
       endDate,

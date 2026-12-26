@@ -245,7 +245,13 @@ test.describe('Synthetic finance workflow', () => {
     );
     await expect(importedOrdinaryExpenseRow).toHaveCount(1);
     await expect(importedSplitParentRow).toHaveCount(1);
-    expect(consoleMessages).toEqual([]);
+    expect(
+      consoleMessages.filter(
+        message =>
+          message !==
+          'warning: Persistent storage was not granted; the browser may evict local budget data under storage pressure.',
+      ),
+    ).toEqual([]);
   });
 });
 

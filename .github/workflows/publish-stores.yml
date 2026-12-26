@@ -214,7 +214,7 @@ jobs:
   android:
     name: Android
     if: github.event_name != 'workflow_dispatch' || inputs.store == 'android'
-    runs-on: depot-macos-latest
+    runs-on: macos-latest
     environment: release
     concurrency:
       group: build-android-release
@@ -338,7 +338,7 @@ jobs:
   mac-app-store:
     name: Mac App Store
     if: github.event_name != 'workflow_dispatch' || inputs.store == 'mac-app-store'
-    runs-on: depot-macos-latest
+    runs-on: macos-latest
     environment: release
     concurrency:
       group: publish-mac-app-store
@@ -472,7 +472,7 @@ jobs:
     name: Flathub
     needs: release-tag
     if: github.event_name == 'release' || inputs.store == 'flathub'
-    runs-on: depot-ubuntu-22.04
+    runs-on: ubuntu-22.04
     environment: release
     concurrency:
       group: publish-flathub
@@ -565,7 +565,7 @@ jobs:
     name: Microsoft Store
     needs: release-tag
     if: github.event_name == 'release' || inputs.store == 'microsoft-store'
-    runs-on: depot-windows-2022
+    runs-on: windows-2022
     environment: release
     concurrency:
       group: publish-microsoft-store

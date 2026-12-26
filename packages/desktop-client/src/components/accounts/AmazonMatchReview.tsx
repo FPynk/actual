@@ -4,11 +4,13 @@ import { Trans, useTranslation } from 'react-i18next';
 
 import { Button } from '@actual-app/components/button';
 import { theme } from '@actual-app/components/theme';
+import { maxAmazonAttachmentBatchSize } from '@actual-app/core/shared/amazon-notes';
 import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
 
 import { FinancialText } from '#components/FinancialText';
 
 import type { AmazonReviewOption, AmazonReviewRow } from './amazon-matcher';
+import type { AmazonAttachmentSelection } from './amazon-notes';
 import { AmazonReviewResolution } from './AmazonReviewResolution';
 
 export type AmazonReviewSelection = {
@@ -19,7 +21,9 @@ export type AmazonReviewSelection = {
 type AmazonMatchReviewProps = {
   rows: readonly AmazonReviewRow[];
   onSelectionChange?: (selection: AmazonReviewSelection) => void;
-  onAttachSelected?: (selection: AmazonReviewSelection) => void;
+  onAttachSelected?: (
+    selection: AmazonReviewSelection & { entries: AmazonAttachmentSelection[] },
+  ) => void;
 };
 
 type Filter = AmazonReviewRow['status'] | 'all';
@@ -461,6 +465,17 @@ export function AmazonMatchReview({
           {' · '}
           {t('{{count}} hidden by filters', { count: hiddenCount })}
         </output>
+        {selectedIds.length > maxAmazonAttachmentBatchSize && (
+          <div
+            role="alert"
+            style={{ flexBasis: '100%', color: theme.warningText }}
+          >
+            <Trans>
+              Select 1,000 or fewer transactions at a time. Deselect some and
+              attach them in another batch.
+            </Trans>
+          </div>
+        )}
         {rows.some(row => canSelect(row) && deselected.has(row.id)) && (
           <Button
             variant="bare"
@@ -495,8 +510,66 @@ export function AmazonMatchReview({
         </Button>
         <Button
           variant="primary"
-          isDisabled={!selectedIds.length || !onAttachSelected}
-          onPress={() => onAttachSelected?.(selection)}
+          isDisabled={
+            !selectedIds.length ||
+            selectedIds.length > maxAmazonAttachmentBatchSize ||
+            !onAttachSelected
+          }
+          onPress={() => {
+            const entries = rows.flatMap(row => {
+              const option = selectedOption(row);
+              if (!option || !row.snapshot || deselected.has(row.id)) return [];
+              if (
+                option.kind === 'purchase' &&
+                (!option.lineTotals ||
+                  option.lineTotals.length !== option.products.length ||
+                  option.lineTotals.some(
+                    value =>
+                      !/^-?\d+(?:\.\d+)?$/.test(value) ||
+                      !Number.isFinite(Number(value)),
+                  ))
+              ) {
+                return [];
+              }
+              const format = (amount: number) =>
+                new Intl.NumberFormat('en-US', {
+                  style: 'currency',
+                  currency: row.currency,
+                }).format(amount / 10 ** getDecimalPlaces(row.currency));
+              const details =
+                option.kind === 'purchase'
+                  ? {
+                      kind: 'purchase' as const,
+                      orderId: option.orderId,
+                      items: option.products.map((productName, index) => ({
+                        productName,
+                        lineTotal: format(
+                          Number(option.lineTotals?.[index]) *
+                            10 ** getDecimalPlaces(row.currency),
+                        ),
+                      })),
+                    }
+                  : {
+                      kind: 'refund' as const,
+                      orderId: option.orderId,
+                      refundAmount: format(option.amount),
+                      originalItems: option.products,
+                      identity: {
+                        date: option.refundDate!,
+                        currency: option.currency!,
+                        amount: option.amount,
+                      },
+                    };
+              return [
+                {
+                  snapshot: row.snapshot,
+                  details,
+                  replace: row.status === 'previously-attached',
+                },
+              ];
+            });
+            onAttachSelected?.({ ...selection, entries });
+          }}
         >
           {t('Attach selected ({{count}})', { count: selectedIds.length })}
         </Button>
@@ -536,6 +609,12 @@ function AmazonReviewItems({
     ),
     'refund-conflict': t('Multiple refunds or deposits qualify.'),
     'duplicate-refund': t('The Amazon export lists duplicate refunds.'),
+    'already-attached-refund': t(
+      'This refund is already attached to another transaction.',
+    ),
+    'unidentified-refund': t(
+      'An older refund for this order lacks date or currency details. Review its existing Notes before matching.',
+    ),
     'unknown-refund-destination': t(
       'The Amazon export does not identify the refund destination.',
     ),
@@ -584,14 +663,16 @@ function AmazonReviewItems({
       {isExpanded &&
         row.options.map(option => (
           <div
-            key={`${option.kind}:${option.orderId}:${option.date}:${option.amount}`}
+            key={optionKey(option)}
             style={{ marginBlock: 6, overflowWrap: 'anywhere' }}
           >
             <div style={{ color: theme.tableTextSubdued }}>
               {option.kind === 'refund' ? t('Refund') : t('Order')}{' '}
               {option.orderId}
               {' · '}
-              <time dateTime={option.date}>{option.date}</time>
+              <time dateTime={option.refundDate ?? option.date}>
+                {option.refundDate ?? option.date}
+              </time>
               {' · '}
               <FinancialText as="span">
                 {formatAmount(
@@ -660,7 +741,7 @@ function canSelect(row: AmazonReviewRow) {
 function optionKey(option: AmazonReviewOption) {
   return option.kind === 'purchase'
     ? `purchase:${option.orderId}`
-    : `refund:${option.orderId}:${option.date}:${option.amount}:${option.currency ?? ''}`;
+    : `refund:${option.orderId}:${option.refundDate ?? option.date}:${option.amount}:${option.currency ?? ''}`;
 }
 
 function toggleId(ids: ReadonlySet<string>, id: string) {

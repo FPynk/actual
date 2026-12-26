@@ -1,8 +1,8 @@
-import { cp } from 'node:fs/promises';
-
 import { rebuild } from '@electron/rebuild';
 import { Arch } from 'electron-builder';
 import type { AfterPackContext } from 'electron-builder';
+
+import { ensureWindowsAppxAssets } from './windowsAppxAssets';
 
 /* The beforePackHook runs before packing the Electron app for an architecture
 We hook in here to build anything architecture dependent - such as beter-sqlite3
@@ -47,7 +47,7 @@ const beforePackHook = async (context: AfterPackContext) => {
     if (context.packager.platform.name === 'windows') {
       console.info(`Windows build - copying appx files...`);
 
-      await cp('./appx', './build/appx', { recursive: true });
+      await ensureWindowsAppxAssets();
 
       console.info(`Copied appx files!`);
     }

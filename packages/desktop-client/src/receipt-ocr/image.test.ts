@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  ReceiptImageValidationError,
   maxReceiptImageBytes,
+  ReceiptImageValidationError,
   validateReceiptImageFile,
 } from './image';
 

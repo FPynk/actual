@@ -6,14 +6,6 @@ import { Text } from '@actual-app/components/text';
 import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
-import { detectRecurringPayments } from '@actual-app/core/shared/finance/recurring-detector';
-import type {
-  RecurringPaymentCandidate,
-  RecurringPaymentReason,
-  RecurringPaymentSchedule,
-  RecurringPaymentTransaction,
-  RecurringPaymentType,
-} from '@actual-app/core/shared/finance/recurring-detector';
 import { q } from '@actual-app/core/shared/query';
 import type { FinanceReviewDecisionRecord } from '@actual-app/core/types/finance';
 import type {
@@ -27,6 +19,15 @@ import { FinancialText } from '#components/FinancialText';
 import { useFormat } from '#hooks/useFormat';
 import { usePayeesById } from '#hooks/usePayees';
 import { aqlQuery } from '#queries/aqlQuery';
+
+import { detectRecurringPayments } from './recurring-detector';
+import type {
+  RecurringPaymentCandidate,
+  RecurringPaymentReason,
+  RecurringPaymentSchedule,
+  RecurringPaymentTransaction,
+  RecurringPaymentType,
+} from './recurring-detector';
 
 type RecurringReviewDecision = 'deferred' | 'rejected' | 'applied';
 

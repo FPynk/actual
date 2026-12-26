@@ -2,6 +2,16 @@
 import { Timestamp } from '@actual-app/crdt';
 
 import * as connection from '#platform/server/connection';
+import {
+  buildAmazonNotesIndex,
+  findAmazonPurchaseConflicts,
+  findAmazonRefundConflicts,
+  parseAmazonNotes,
+} from '#shared/amazon-notes';
+import type {
+  AmazonAttachmentSelection,
+  AmazonRefundIdentity,
+} from '#shared/amazon-notes';
 import { getIn } from '#shared/util';
 import type { HandlerFunctions } from '#types/handlers';
 
@@ -10,7 +20,12 @@ import { sendMessages } from './sync';
 import type { Message } from './sync';
 
 // A marker always sits as the first entry to simplify logic
-type MarkerMessage = { type: 'marker'; meta?: unknown };
+type AmazonSnapshot = Omit<AmazonAttachmentSelection['snapshot'], 'notes'>;
+type MarkerMessage = {
+  type: 'marker';
+  meta?: unknown;
+  amazonSnapshots?: AmazonSnapshot[];
+};
 type MessagesMessage = {
   type: 'messages';
   messages: Message[];
@@ -69,15 +84,18 @@ export function clearUndo() {
 export function withUndo<T>(
   func: () => Promise<T>,
   meta?: unknown,
+  amazonSnapshots?: AmazonSnapshot[],
 ): Promise<T> {
   const context = getMutatorContext();
   if (context.undoDisabled || context.undoListening) {
     return func();
   }
 
+  const previousHistory = MESSAGE_HISTORY;
+  const previousCursor = CURSOR;
   MESSAGE_HISTORY = MESSAGE_HISTORY.slice(0, CURSOR + 1);
 
-  const marker: MarkerMessage = { type: 'marker', meta };
+  const marker: MarkerMessage = { type: 'marker', meta, amazonSnapshots };
 
   if (MESSAGE_HISTORY[MESSAGE_HISTORY.length - 1].type === 'marker') {
     MESSAGE_HISTORY[MESSAGE_HISTORY.length - 1] = marker;
@@ -86,10 +104,21 @@ export function withUndo<T>(
     CURSOR++;
   }
 
+  const markerCursor = CURSOR;
   return withMutatorContext(
     { undoListening: true, undoTag: context.undoTag },
     func,
-  );
+  ).catch(error => {
+    if (
+      amazonSnapshots &&
+      CURSOR === markerCursor &&
+      MESSAGE_HISTORY[markerCursor] === marker
+    ) {
+      MESSAGE_HISTORY = previousHistory;
+      CURSOR = previousCursor;
+    }
+    throw error;
+  });
 }
 
 export function undoable<T extends HandlerFunctions>(
@@ -130,20 +159,25 @@ async function applyUndoAction(messages, meta, undoTag) {
 
 export async function undo() {
   const end = CURSOR;
-  CURSOR = Math.max(CURSOR - 1, 0);
+  let nextCursor = Math.max(CURSOR - 1, 0);
 
   // Walk back to the nearest marker
-  while (CURSOR > 0 && MESSAGE_HISTORY[CURSOR].type !== 'marker') {
-    CURSOR--;
+  while (nextCursor > 0 && MESSAGE_HISTORY[nextCursor].type !== 'marker') {
+    nextCursor--;
   }
 
-  const meta = MESSAGE_HISTORY[CURSOR].meta;
-  const start = Math.max(CURSOR, 0);
+  const meta = MESSAGE_HISTORY[nextCursor].meta;
+  const start = Math.max(nextCursor, 0);
   const entries = MESSAGE_HISTORY.slice(start, end + 1).filter(
     (entry): entry is MessagesMessage => entry.type === 'messages',
   );
 
   if (entries.length > 0) {
+    if (isAmazonBatch(meta) && !(await amazonNotesMatch(entries, false))) {
+      discardAmazonHistory(nextCursor, 'undo');
+      return;
+    }
+    CURSOR = nextCursor;
     const toApply = entries
       .reduce((acc, entry) => {
         return acc.concat(
@@ -154,8 +188,168 @@ export async function undo() {
       }, [])
       .reverse();
 
-    await applyUndoAction(toApply, meta, entries[0].undoTag);
+    try {
+      await applyUndoAction(toApply, meta, entries[0].undoTag);
+    } catch (error) {
+      if (isAmazonBatch(meta)) {
+        let retrySafe = false;
+        try {
+          retrySafe = await amazonNotesMatch(entries, false);
+        } catch {
+          /* Keep the advanced cursor if the result is uncertain. */
+        }
+        if (retrySafe) CURSOR = end;
+        connection.send('amazon-history-write-failed', {
+          direction: 'undo',
+          retrySafe,
+        });
+      }
+      throw error;
+    }
+  } else {
+    CURSOR = nextCursor;
   }
+}
+
+function isAmazonBatch(meta: unknown) {
+  return Boolean(meta && typeof meta === 'object' && 'amazonBatchId' in meta);
+}
+
+function discardAmazonHistory(start: number, direction: 'undo' | 'redo') {
+  let end = start + 1;
+  while (
+    end < MESSAGE_HISTORY.length &&
+    MESSAGE_HISTORY[end].type !== 'marker'
+  ) {
+    end++;
+  }
+  MESSAGE_HISTORY.splice(start, end - start);
+  if (MESSAGE_HISTORY.length === 0) MESSAGE_HISTORY = [{ type: 'marker' }];
+  CURSOR = Math.min(start, MESSAGE_HISTORY.length - 1);
+  connection.send('amazon-history-skipped', { direction });
+}
+
+async function amazonNotesMatch(
+  entries: MessagesMessage[],
+  beforeApply: boolean,
+  snapshots?: AmazonSnapshot[],
+) {
+  const db = await import('#server/db');
+  const purchases: Array<{
+    transactionId: string;
+    kind: 'purchase';
+    orderId: string;
+  }> = [];
+  const refunds: Array<{
+    transactionId: string;
+    orderId: string;
+    identity: AmazonRefundIdentity;
+  }> = [];
+  for (const entry of entries) {
+    for (const message of entry.messages) {
+      if (message.dataset !== 'transactions' || message.column !== 'notes') {
+        return false;
+      }
+      const current = await db.getTransaction(message.row);
+      const expected = beforeApply
+        ? undoMessage(message, entry.oldData)?.value
+        : message.value;
+      if (
+        !current ||
+        current.tombstone ||
+        (current.notes ?? null) !== (expected ?? null)
+      ) {
+        return false;
+      }
+      if (beforeApply) {
+        const snapshot = snapshots?.find(item => item.id === message.row);
+        if (
+          !snapshot ||
+          current.account !== snapshot.account ||
+          current.date !== snapshot.date ||
+          current.amount !== snapshot.amount ||
+          (current.payee ?? null) !== snapshot.payee ||
+          current.transfer_id ||
+          current.is_child ||
+          current.starting_balance_flag
+        ) {
+          return false;
+        }
+        const payee = current.payee
+          ? await db.getPayee(current.payee)
+          : undefined;
+        if ((payee?.name ?? '') !== snapshot.payeeName) return false;
+        if (typeof message.value !== 'string') return false;
+        const parsed = parseAmazonNotes(message.value);
+        if (parsed.status !== 'attached') return false;
+        if (parsed.block.kind === 'purchase') {
+          purchases.push({
+            transactionId: message.row,
+            kind: 'purchase',
+            orderId: parsed.block.orderId,
+          });
+        } else {
+          const identity = parsed.block.refundIdentity;
+          if (!identity || identity.amount !== snapshot.amount) return false;
+          refunds.push({
+            transactionId: message.row,
+            orderId: parsed.block.orderId,
+            identity,
+          });
+        }
+      }
+    }
+  }
+  if (beforeApply && (purchases.length || refunds.length)) {
+    const existing = await db.all<{ id: string; notes: string | null }>(
+      'SELECT id, notes FROM v_transactions WHERE tombstone = 0',
+    );
+    const index = buildAmazonNotesIndex(existing);
+    if (
+      findAmazonPurchaseConflicts(index, purchases).size ||
+      findAmazonRefundConflicts(index, refunds).size
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function undoAmazonAttachmentBatch(token: string) {
+  if (typeof token !== 'string' || !token) return false;
+  let start = CURSOR;
+  while (start > 0 && MESSAGE_HISTORY[start].type !== 'marker') start--;
+  const marker = MESSAGE_HISTORY[start];
+  if (
+    start === CURSOR ||
+    marker.type !== 'marker' ||
+    !marker.meta ||
+    typeof marker.meta !== 'object' ||
+    !('amazonBatchId' in marker.meta) ||
+    marker.meta.amazonBatchId !== token
+  ) {
+    return false;
+  }
+  const entries = MESSAGE_HISTORY.slice(start + 1, CURSOR + 1);
+  const db = await import('#server/db');
+  for (const entry of entries) {
+    if (entry.type !== 'messages') return false;
+    for (const message of entry.messages) {
+      if (message.dataset !== 'transactions' || message.column !== 'notes') {
+        return false;
+      }
+      const current = await db.getTransaction(message.row);
+      if (
+        !current ||
+        current.tombstone ||
+        (current.notes ?? null) !== (message.value ?? null)
+      ) {
+        return false;
+      }
+    }
+  }
+  await undo();
+  return true;
 }
 
 function undoMessage(message, oldData) {
@@ -207,35 +401,68 @@ function undoMessage(message, oldData) {
 }
 
 export async function redo() {
-  const meta =
-    MESSAGE_HISTORY[CURSOR].type === 'marker'
-      ? MESSAGE_HISTORY[CURSOR].meta
-      : null;
+  const marker = MESSAGE_HISTORY[CURSOR];
+  const meta = marker.type === 'marker' ? marker.meta : null;
 
   const start = CURSOR;
-  CURSOR = Math.min(CURSOR + 1, MESSAGE_HISTORY.length - 1);
+  let nextCursor = Math.min(CURSOR + 1, MESSAGE_HISTORY.length - 1);
 
   // Walk forward to the nearest marker
   while (
-    CURSOR < MESSAGE_HISTORY.length - 1 &&
-    MESSAGE_HISTORY[CURSOR].type !== 'marker'
+    nextCursor < MESSAGE_HISTORY.length - 1 &&
+    MESSAGE_HISTORY[nextCursor].type !== 'marker'
   ) {
-    CURSOR++;
+    nextCursor++;
   }
 
-  const end = CURSOR;
+  const end = nextCursor;
   const entries = MESSAGE_HISTORY.slice(start + 1, end + 1).filter(
     (entry): entry is MessagesMessage => entry.type === 'messages',
   );
 
   if (entries.length > 0) {
+    if (
+      isAmazonBatch(meta) &&
+      !(await amazonNotesMatch(
+        entries,
+        true,
+        marker.type === 'marker' ? marker.amazonSnapshots : undefined,
+      ))
+    ) {
+      discardAmazonHistory(start, 'redo');
+      return;
+    }
+    CURSOR = nextCursor;
     const toApply = entries.reduce((acc, entry) => {
       return acc
         .concat(entry.messages)
         .concat(redoResurrections(entry.messages, entry.oldData));
     }, []);
 
-    await applyUndoAction(toApply, meta, entries[entries.length - 1].undoTag);
+    try {
+      await applyUndoAction(toApply, meta, entries[entries.length - 1].undoTag);
+    } catch (error) {
+      if (isAmazonBatch(meta)) {
+        let retrySafe = false;
+        try {
+          retrySafe = await amazonNotesMatch(
+            entries,
+            true,
+            marker.type === 'marker' ? marker.amazonSnapshots : undefined,
+          );
+        } catch {
+          /* Keep the advanced cursor if the result is uncertain. */
+        }
+        if (retrySafe) CURSOR = start;
+        connection.send('amazon-history-write-failed', {
+          direction: 'redo',
+          retrySafe,
+        });
+      }
+      throw error;
+    }
+  } else {
+    CURSOR = nextCursor;
   }
 }
 

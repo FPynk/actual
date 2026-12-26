@@ -83,7 +83,7 @@ describe('saveSyncedPrefs', () => {
     const { saveSyncedPrefs, setPrefs } = await import('./prefsSlice');
 
     let receivedSave: unknown;
-    let resolveSave: () => void = () => {};
+    let resolveSave: () => void = () => undefined;
     const pendingSave = new Promise<void>(resolve => {
       resolveSave = resolve;
     });

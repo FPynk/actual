@@ -68,7 +68,11 @@ describe('createReceiptOcrClient', () => {
         paddleOcrCreateOptions.ortOptions.wasmPaths,
         paddleOcrCreateOptions.textDetectionModelAsset.url,
         paddleOcrCreateOptions.textRecognitionModelAsset.url,
-      ].every(url => new URL(url, location.origin).origin === location.origin),
+      ].every(
+        url =>
+          new URL(url, globalThis.location.origin).origin ===
+          globalThis.location.origin,
+      ),
     ).toBe(true);
     expect(draft.transcript).toBe('Shop');
     expect(draft.sourceHash).toMatch(/^[a-f0-9]{64}$/);
@@ -113,15 +117,15 @@ describe('createReceiptOcrClient', () => {
 
   it('times out an image operation that never completes', async () => {
     vi.useFakeTimers();
-    vi.mocked(createReceiptOcrImage).mockReturnValue(new Promise(() => {}));
+    vi.mocked(createReceiptOcrImage).mockReturnValue(
+      new Promise(() => undefined),
+    );
     const client = createReceiptOcrClient();
     const extraction = client.extractReceiptText(new File([], 'receipt.jpg'));
-    const timeoutAssertion = expect(extraction).rejects.toBeInstanceOf(
-      ReceiptOcrTimeoutError,
-    );
+    const error = extraction.catch(reason => reason);
 
     await vi.advanceTimersByTimeAsync(30_000);
-    await timeoutAssertion;
+    expect(await error).toBeInstanceOf(ReceiptOcrTimeoutError);
     vi.useRealTimers();
   });
 
@@ -135,13 +139,11 @@ describe('createReceiptOcrClient', () => {
     );
     const client = createReceiptOcrClient();
     const extraction = client.extractReceiptText(new File([], 'receipt.jpg'));
-    const timeoutAssertion = expect(extraction).rejects.toBeInstanceOf(
-      ReceiptOcrTimeoutError,
-    );
+    const error = extraction.catch(reason => reason);
 
     await vi.waitFor(() => expect(paddleOcrCreate).toHaveBeenCalledOnce());
     await vi.advanceTimersByTimeAsync(30_000);
-    await timeoutAssertion;
+    expect(await error).toBeInstanceOf(ReceiptOcrTimeoutError);
     await expect(client.dispose()).resolves.toBeUndefined();
 
     resolveEngine!(testEngine);
@@ -181,12 +183,10 @@ describe('createReceiptOcrClient', () => {
     );
     const client = createReceiptOcrClient();
     const extraction = client.extractReceiptText(new File([], 'receipt.jpg'));
-    const timeoutAssertion = expect(extraction).rejects.toBeInstanceOf(
-      ReceiptOcrTimeoutError,
-    );
+    const error = extraction.catch(reason => reason);
 
     await vi.advanceTimersByTimeAsync(30_000);
-    await timeoutAssertion;
+    expect(await error).toBeInstanceOf(ReceiptOcrTimeoutError);
 
     const image = { close: vi.fn() } as unknown as ImageBitmap;
     resolveImage!(image);

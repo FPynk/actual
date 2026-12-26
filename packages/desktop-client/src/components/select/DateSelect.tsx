@@ -39,6 +39,7 @@ import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import {
   currentDate,
+  getDateFormatRegex,
   getDayMonthFormat,
   getDayMonthRegex,
   getShortYearFormat,
@@ -67,6 +68,31 @@ function toCalendarDate(date: Date): CalendarDate {
 
 function fromCalendarDate(date: CalendarDate): Date {
   return new Date(date.year, date.month - 1, date.day);
+}
+
+function parseDateInput(value: string, dateFormat: string) {
+  const isShortDate =
+    getDayMonthRegex(dateFormat).test(value) ||
+    getShortYearRegex(dateFormat).test(value);
+  if (
+    !isShortDate &&
+    !new RegExp(`^(?:${getDateFormatRegex(dateFormat).source})$`).test(value)
+  ) {
+    return null;
+  }
+  const inputFormat = getDayMonthRegex(dateFormat).test(value)
+    ? getDayMonthFormat(dateFormat)
+    : getShortYearRegex(dateFormat).test(value)
+      ? getShortYearFormat(dateFormat)
+      : dateFormat;
+  const parsed = parse(value, inputFormat, new Date());
+  if (!isValid(parsed)) {
+    return null;
+  }
+  return {
+    date: format(parsed, 'yyyy-MM-dd'),
+    displayValue: isShortDate ? format(parsed, dateFormat) : value,
+  };
 }
 
 const calendarShadow = '0 0px 4px rgba(0, 0, 0, .25)';
@@ -364,38 +390,23 @@ function DateSelectDesktop({
   const mergedRef = useMergedRefs<HTMLInputElement>(innerRef, ref);
 
   const [selectedValue, setSelectedValue] = useState(value);
+  const pickerSelection = useRef<string | null>(null);
 
   const [_firstDayOfWeekIdx] = useSyncedPref('firstDayOfWeekIdx');
   const firstDayOfWeek = getFirstDayOfWeek(_firstDayOfWeekIdx);
 
   const locale = useLanguage();
 
-  useEffect(() => setValue(parsedDefaultValue), [parsedDefaultValue]);
+  useEffect(() => {
+    pickerSelection.current = null;
+    setValue(parsedDefaultValue);
+  }, [parsedDefaultValue]);
 
   const onUpdateEffect = useEffectEvent((newValue: string) => {
-    if (getDayMonthRegex(dateFormat).test(newValue)) {
-      // Support only entering the month and day (4/5). This is complex
-      // because of the various date formats - we need to derive
-      // the right day/month format from it
-      const test = parse(newValue, getDayMonthFormat(dateFormat), new Date());
-      if (isValid(test)) {
-        onUpdate?.(format(test, 'yyyy-MM-dd'));
-        setSelectedValue(format(test, dateFormat));
-      }
-    } else if (getShortYearRegex(dateFormat).test(newValue)) {
-      // Support entering the year as only two digits (4/5/19)
-      const test = parse(newValue, getShortYearFormat(dateFormat), new Date());
-      if (isValid(test)) {
-        onUpdate?.(format(test, 'yyyy-MM-dd'));
-        setSelectedValue(format(test, dateFormat));
-      }
-    } else {
-      const test = parse(newValue, dateFormat, new Date());
-      if (isValid(test)) {
-        const date = format(test, 'yyyy-MM-dd');
-        onUpdate?.(date);
-        setSelectedValue(newValue);
-      }
+    const parsed = parseDateInput(newValue, dateFormat);
+    if (parsed) {
+      onUpdate?.(parsed.date);
+      setSelectedValue(parsed.displayValue);
     }
   });
 
@@ -413,6 +424,7 @@ function DateSelectDesktop({
     ) {
       picker.current?.handleInputKeyDown(e);
     } else if (e.key === 'Escape') {
+      pickerSelection.current = parsedDefaultValue;
       setValue(parsedDefaultValue);
       setSelectedValue(parsedDefaultValue);
 
@@ -429,11 +441,16 @@ function DateSelectDesktop({
         onUpdate?.(defaultValue);
       }
     } else if (shouldSaveFromKey(e)) {
-      if (selectedValue) {
-        setValue(selectedValue);
-        const date = parse(selectedValue, dateFormat, new Date());
-        onSelect(format(date, 'yyyy-MM-dd'));
+      const parsed =
+        pickerSelection.current !== null
+          ? parseDateInput(pickerSelection.current, dateFormat)
+          : (parseDateInput(e.currentTarget.value, dateFormat) ??
+            parseDateInput(selectedValue, dateFormat));
+      if (parsed) {
+        setValue(parsed.displayValue);
+        onSelect(parsed.date);
       }
+      pickerSelection.current = null;
 
       setOpen(false);
 
@@ -454,6 +471,7 @@ function DateSelectDesktop({
   }
 
   function onChange(e: ChangeEvent<HTMLInputElement>) {
+    pickerSelection.current = null;
     setValue(e.target.value);
   }
 
@@ -516,24 +534,16 @@ function DateSelectDesktop({
           inputProps?.onBlur?.(e);
 
           if (clearOnBlur) {
-            // If value is empty, reset to previously selected value
-            // instead of saving an empty date (which the server rejects).
-            if (value === '') {
-              if (selectedValue) {
-                setValue(selectedValue);
-                const date = parse(selectedValue, dateFormat, new Date());
-                if (date instanceof Date && !isNaN(date.valueOf())) {
-                  onSelect(format(date, 'yyyy-MM-dd'));
-                }
-              }
-            } else {
-              setValue(selectedValue || '');
-
-              const date = parse(selectedValue, dateFormat, new Date());
-              if (date instanceof Date && !isNaN(date.valueOf())) {
-                onSelect(format(date, 'yyyy-MM-dd'));
-              }
+            const parsed =
+              pickerSelection.current !== null
+                ? parseDateInput(pickerSelection.current, dateFormat)
+                : (parseDateInput(e.currentTarget.value, dateFormat) ??
+                  parseDateInput(selectedValue, dateFormat));
+            setValue(parsed?.displayValue ?? '');
+            if (parsed) {
+              onSelect(parsed.date);
             }
+            pickerSelection.current = null;
           }
         }}
       />
@@ -554,11 +564,13 @@ function DateSelectDesktop({
             attached={!!onTransferDateSyncChange}
             embedded={embedded}
             onUpdate={date => {
+              pickerSelection.current = format(date, dateFormat);
               if (embedded) setValue(format(date, dateFormat));
               setSelectedValue(format(date, dateFormat));
               onUpdate?.(format(date, 'yyyy-MM-dd'));
             }}
             onSelect={date => {
+              pickerSelection.current = null;
               setValue(format(date, dateFormat));
               setOpen(false);
               onSelect(format(date, 'yyyy-MM-dd'));

@@ -94,7 +94,12 @@ export class ScheduleEditModal {
     await expect(
       popover.getByRole('button', { name: '1', exact: true }),
     ).toBeVisible();
-    await this.page.keyboard.press('Escape');
+    const dateInput = popover.locator('#start');
+    const datePicker = this.page.getByTestId('date-select-tooltip');
+    await dateInput.click();
+    await expect(datePicker).toBeVisible();
+    await dateInput.press('Escape');
+    await expect(datePicker).toBeHidden();
   }
 
   async save() {

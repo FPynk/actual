@@ -1,3 +1,4 @@
+import { extractTagsFromText } from '@actual-app/core/shared/tags';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -40,6 +41,15 @@ const firstRefundBlock = [
 ].join('\n');
 
 describe('Amazon note blocks', () => {
+  it('keeps product hashes as literal text rather than transaction tags', () => {
+    const block = formatAmazonNoteBlock({
+      ...purchase,
+      items: [{ productName: 'Brush #Kitchen ##2', lineTotal: '$5.00' }],
+    });
+    expect(block).not.toBeNull();
+    expect(extractTagsFromText(block!)).toEqual([]);
+    expect(block).toContain('Brush ##Kitchen ###2');
+  });
   it('formats and recognizes purchases with full names and line totals', () => {
     expect(formatAmazonNoteBlock(purchase)).toBe(orderBlock);
     expect(parseAmazonNotes(orderBlock)).toEqual({
@@ -60,6 +70,33 @@ describe('Amazon note blocks', () => {
       status: 'attached',
       block: { kind: 'refund', orderId: purchase.orderId },
     });
+  });
+
+  it.each([
+    ['USD', 927, 'USD 9.27'],
+    ['JPY', 927, 'JPY 927'],
+  ])(
+    'round trips %s refund identity in CRLF notes',
+    (currency, amount, formatted) => {
+      const identity = { date: '2026-12-09', currency, amount };
+      const block = formatAmazonNoteBlock({ ...firstRefund, identity });
+      expect(block).toContain(
+        `Refund date: 2026-12-09\nRefund amount: ${formatted}`,
+      );
+      const parsed = parseAmazonNotes(block!.replaceAll('\n', '\r\n'));
+      expect(parsed).toMatchObject({
+        status: 'attached',
+        block: { refundIdentity: identity },
+      });
+    },
+  );
+
+  it('treats a refund with conflicting identity headers as unresolved', () => {
+    const notes =
+      '[Amazon Refund: order-1]\nRefund date: 2026-12-09\nRefund amount: USD 9.27\nRefund date: 2026-12-10\n[/Amazon]';
+    const index = buildAmazonNotesIndex([{ id: 'other', notes }]);
+    expect(index.unresolvedRefundOrderIds.has('order-1')).toBe(true);
+    expect(index.refundOwners.size).toBe(0);
   });
 
   it('appends after a blank line without trimming personal text', () => {

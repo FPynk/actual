@@ -30,6 +30,51 @@ export function handleGlobalEvents(store: AppStore, queryClient: QueryClient) {
     store.dispatch(addGenericErrorNotification());
   });
 
+  const unlistenAmazonHistorySkipped = listen(
+    'amazon-history-skipped',
+    ({ direction }) => {
+      store.dispatch(
+        addNotification({
+          notification: {
+            type: 'warning',
+            sticky: true,
+            title: t('Amazon changes could not be restored'),
+            message:
+              direction === 'undo'
+                ? t(
+                    'Amazon notes were not undone because a transaction or Amazon attachment changed. The conflicting history entry was skipped; you can undo earlier changes.',
+                  )
+                : t(
+                    'Amazon notes were not redone because a transaction or Amazon attachment changed. The conflicting history entry was skipped.',
+                  ),
+          },
+        }),
+      );
+    },
+  );
+
+  const unlistenAmazonHistoryWriteFailed = listen(
+    'amazon-history-write-failed',
+    ({ direction, retrySafe }) => {
+      store.dispatch(
+        addNotification({
+          notification: {
+            type: 'error',
+            sticky: true,
+            title: t('Amazon history action failed'),
+            message: retrySafe
+              ? direction === 'undo'
+                ? t('Amazon notes were not undone. You can retry Undo.')
+                : t('Amazon notes were not redone. You can retry Redo.')
+              : t(
+                  'The result could not be verified. Check transaction Notes. Do not repeat the shortcut: the next Undo or Redo may affect a different change.',
+                ),
+          },
+        }),
+      );
+    },
+  );
+
   const unlistenOrphanedPayees = listen(
     'orphaned-payees',
     ({ orphanedIds, updatedPayeeIds }) => {
@@ -326,6 +371,8 @@ export function handleGlobalEvents(store: AppStore, queryClient: QueryClient) {
 
   return () => {
     unlistenServerError();
+    unlistenAmazonHistorySkipped();
+    unlistenAmazonHistoryWriteFailed();
     unlistenOrphanedPayees();
     unlistenSchedulesOffline();
     unlistenSync();
