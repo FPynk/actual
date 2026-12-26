@@ -154,6 +154,7 @@ test.describe('Transactions', () => {
           'Clothing',
         );
       }
+      await page.mouse.move(700, 50);
       await expect(page).toMatchThemeScreenshots();
     });
 
@@ -190,6 +191,7 @@ test.describe('Transactions', () => {
           /^(Savings|Medical|Gift|General|Clothing|Entertainment|Restaurants|Food)$/,
         );
       }
+      await page.mouse.move(700, 50);
       await expect(page).toMatchThemeScreenshots();
     });
 
@@ -262,6 +264,7 @@ test.describe('Transactions', () => {
         );
       }
 
+      await page.mouse.move(700, 50);
       await expect(page).toMatchThemeScreenshots();
     });
   });
