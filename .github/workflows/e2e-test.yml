@@ -55,6 +55,13 @@ jobs:
           path: packages/desktop-client/build/
           retention-days: 1
           overwrite: true
+      - name: Upload verified OCR models
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: verified-ocr-models
+          path: packages/desktop-client/public/paddleocr/models/
+          retention-days: 1
+          overwrite: true
 
   functional:
     name: Functional (shard ${{ matrix.shard }}/${{ vars.E2E_SHARD_TOTAL || '3' }})
@@ -219,6 +226,7 @@ jobs:
   functional-ios-app:
     name: Functional iOS App
     runs-on: macos-latest
+    needs: build-web
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -228,6 +236,11 @@ jobs:
         uses: ./.github/actions/setup
         with:
           download-translations: 'false'
+      - name: Download verified OCR models
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: verified-ocr-models
+          path: packages/desktop-client/public/paddleocr/models/
       # The native apps ship their own web build variant, which the shared
       # build-web artifact does not contain.
       - name: Build mobile web bundle
