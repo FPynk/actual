@@ -535,6 +535,7 @@ test.describe('Accounts', () => {
 
     accountPage = await navigation.goToAccountPage('All accounts');
     await accountPage.waitFor();
+    await expect(search).toHaveValue('');
     await search.fill('FIN133 fixture');
     await expect(
       page.getByText('FIN133 fixture - not Amazon').first(),
@@ -542,6 +543,7 @@ test.describe('Accounts', () => {
     await expect(
       page.getByText('FIN133 fixture - keep my note', { exact: true }),
     ).toHaveCount(0);
+    await expect(search).toHaveValue('FIN133 fixture');
     await upload();
     await expect(
       page.getByText('All Accounts · Transactions in scope: 162'),
