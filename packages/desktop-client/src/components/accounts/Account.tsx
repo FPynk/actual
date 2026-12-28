@@ -447,6 +447,7 @@ class AccountInternal extends PureComponent<
     }
     if (this.paged) {
       this.paged.unsubscribe();
+      this.paged = null;
     }
   }
 

@@ -24,6 +24,31 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
   });
   await addE2EInitScripts(context);
   const page = await context.newPage();
+  const providerRequests: Array<{
+    candidates: Array<{ candidate_id: string; notes?: string }>;
+    categories: Array<{ category_id: string }>;
+  }> = [];
+  await page.route('**/finance/categorize', async route => {
+    const request = route.request().postDataJSON();
+    providerRequests.push(request);
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'ok',
+        data: {
+          proposals: request.candidates.map(
+            (candidate: { candidate_id: string }) => ({
+              candidate_id: candidate.candidate_id,
+              category_id: request.categories[0].category_id,
+              confidence: 'high',
+              explanation: 'Synthetic suggestion based on purchase details.',
+            }),
+          ),
+          usage: null,
+        },
+      }),
+    });
+  });
   const pauseForVideo = async () => {
     if (video) await page.waitForTimeout(1800);
   };
@@ -31,6 +56,30 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
   try {
     await page.goto('/');
     await new ConfigurationPage(page).createTestFile();
+    await page.evaluate(async () => {
+      const categories = await window.$send('get-categories');
+      const category = categories.list.find(item => item.name === 'Food');
+      if (!category) throw new Error('Missing synthetic demo category');
+      const settings = JSON.stringify({
+        categoryGuidance: {},
+        categoryIds: [category.id],
+        masterPrompt: 'Choose the most suitable category.',
+        model: 'gpt-4.1-mini',
+      });
+      await window.$send('set-server-url', {
+        url: new URL('/', window.location.href).origin,
+        validate: false,
+      });
+      await window.$send('subscribe-set-token', { token: 'synthetic-token' });
+      await window.$send('save-prefs', { cloudFileId: 'synthetic-file-id' });
+      await window.$send('preferences/save', {
+        id: 'finance.openai-categorization',
+        value: settings,
+      });
+      window.__actionsForMenu.mergeSyncedPrefs({
+        'finance.openai-categorization': settings,
+      });
+    });
     await page.evaluate(async () => {
       const account = (await window.$send('accounts-get')).find(
         row => row.name === 'Bank of America',
@@ -67,8 +116,8 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
       new TextReader(
         [
           'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity',
-          '112-1234567-1234567,USD,Synthetic kettle,30.86,2026-11-30,2026-12-01,Closed,1',
-          '112-1234567-1234567,USD,Synthetic kitchen tools,22.25,2026-11-30,2026-12-01,Closed,1',
+          '112-1234567-1234567,USD,Synthetic coffee,30.86,2026-11-30,2026-12-01,Closed,1',
+          '112-1234567-1234567,USD,Synthetic pantry snacks,22.25,2026-11-30,2026-12-01,Closed,1',
         ].join('\n'),
       ),
     );
@@ -100,8 +149,8 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
     await pauseForVideo();
     await page.getByRole('button', { name: 'Find matches' }).click();
     const results = page.getByRole('region', { name: 'Amazon match results' });
-    await expect(results.getByText('Synthetic kettle')).toBeVisible();
-    await expect(results.getByText('Synthetic kitchen tools')).toBeVisible();
+    await expect(results.getByText('Synthetic coffee')).toBeVisible();
+    await expect(results.getByText('Synthetic pantry snacks')).toBeVisible();
     await pauseForVideo();
     await results.getByRole('button', { name: /Attach selected/ }).click();
     const confirmation = page.getByRole('dialog', {
@@ -113,6 +162,7 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
       .getByRole('button', { name: 'Confirm attachments' })
       .click();
     await expect(page.getByText('1 transactions updated.')).toBeVisible();
+    expect(providerRequests).toHaveLength(0);
     await expect
       .poll(() =>
         page.evaluate(async () => {
@@ -127,20 +177,54 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
           return data[0]?.notes;
         }),
       )
-      .toContain('Synthetic kettle');
+      .toContain('Synthetic coffee');
     await pauseForVideo();
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
     const notesCell = account.transactionTableRow
       .filter({ hasText: 'Amazon Mktpl*DEMO' })
       .getByTestId('notes');
-    await expect(notesCell).toContainText('Synthetic kettle');
+    await expect(notesCell).toContainText('Synthetic coffee');
     await notesCell.hover();
-    await expect(page.getByRole('tooltip')).toContainText('Synthetic kettle');
+    await expect(page.getByRole('tooltip')).toContainText('Synthetic coffee');
     await pauseForVideo();
     await notesCell.click();
     await expect(notesCell.getByRole('combobox')).toHaveValue(
-      /Synthetic kettle/,
+      /Synthetic coffee/,
     );
+    await pauseForVideo();
+    await page.keyboard.press('Escape');
+    const readTransaction = () =>
+      page.evaluate(async () => {
+        const { data } = await window.$query(
+          window
+            .$q('transactions')
+            .filter({ notes: { $like: 'Synthetic Amazon demo transaction%' } })
+            .select(['id', 'notes', 'category', 'amount']),
+        );
+        return data[0];
+      });
+    const beforeCategorization = await readTransaction();
+    await page.getByRole('button', { name: 'Auto-categorize' }).click();
+    await expect(
+      page.getByText(/Transaction notes, including personal text/),
+    ).toBeVisible();
+    await page
+      .getByRole('button', { name: 'Review eligible transactions' })
+      .click();
+    expect(providerRequests).toHaveLength(0);
+    await page
+      .getByRole('checkbox', {
+        name: 'I understand and want to generate suggestions for this run',
+      })
+      .check();
+    await pauseForVideo();
+    await page.getByRole('button', { name: 'Generate suggestions' }).click();
+    await expect(page.getByText('1 suggestions selected.')).toBeVisible();
+    expect(providerRequests).toHaveLength(1);
+    expect(providerRequests[0].candidates[0].notes).toContain(
+      'Synthetic coffee',
+    );
+    expect(await readTransaction()).toEqual(beforeCategorization);
     await pauseForVideo();
   } finally {
     await context.close();

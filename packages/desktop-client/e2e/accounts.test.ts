@@ -379,6 +379,12 @@ test.describe('Accounts', () => {
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect(page.getByText('Amazon attachments undone.')).toBeVisible();
     expect(await readFixtureTransactions()).toEqual(beforeReview);
+    await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await expect(
+      accountPage.transactionTableRow
+        .filter({ hasText: 'FIN134 fixture conflict' })
+        .getByTestId('notes'),
+    ).toHaveText('FIN134 fixture conflict');
     await page.keyboard.press('Control+Shift+z');
     await expect
       .poll(
@@ -391,7 +397,6 @@ test.describe('Accounts', () => {
     await page.keyboard.press('Control+z');
     await expect.poll(readFixtureTransactions).toEqual(beforeReview);
     await page.screenshot({ path: test.info().outputPath('fin135-redo.png') });
-    await page.getByRole('button', { name: 'Back to Accounts' }).click();
     await expect(page.getByText('FIN134 fixture conflict')).toBeVisible();
     await expect(page.getByText('Old product', { exact: false })).toBeVisible();
     expect(await readFixtureTransactions()).toEqual(beforeReview);
