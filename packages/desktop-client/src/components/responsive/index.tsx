@@ -16,14 +16,16 @@ export function WideComponent({ name }: { name: keyof typeof WideComponents }) {
 
 export function NarrowAlternate({
   name,
+  preferWide = false,
 }: {
   name: keyof typeof WideComponents & keyof typeof NarrowComponents;
+  preferWide?: boolean;
 }) {
   const { isNarrowWidth } = useResponsive();
   return (
     <LoadComponent
       name={name}
-      importer={isNarrowWidth ? loadNarrow : loadWide}
+      importer={isNarrowWidth && !preferWide ? loadNarrow : loadWide}
     />
   );
 }

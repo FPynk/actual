@@ -895,10 +895,14 @@ test.describe('Native finance workflows', () => {
     await expectModelPickerLayout(page);
     await page.setViewportSize({ width: 320, height: 800 });
     await expectModelPickerLayout(page);
+
+    // Switching to the desktop settings layout remounts the model picker.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await reloadAndOpenCategorizationSettings(page);
     await page.evaluate(() => {
       document.body.style.zoom = '1.25';
     });
+    await search.click();
     await expectModelPickerLayout(page);
   });
 

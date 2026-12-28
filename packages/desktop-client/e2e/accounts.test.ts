@@ -38,9 +38,20 @@ test.describe('Accounts', () => {
     await expect(
       page.getByRole('heading', { name: 'Amazon Review' }),
     ).toBeVisible();
-    await expect(
-      page.getByText('All Accounts · Selected transactions: 2'),
-    ).toBeVisible();
+    const selectedScope = page.getByText(
+      'All Accounts · Selected transactions: 2',
+    );
+    await expect(selectedScope).toBeVisible();
+    const desktopPrivacyButton = page.getByRole('button', {
+      name: /^(Enable|Disable) privacy mode$/,
+    });
+    await expect(desktopPrivacyButton).toBeVisible();
+    await page.setViewportSize({ width: 460, height: 800 });
+    await expect(desktopPrivacyButton).toBeHidden();
+    await expect(selectedScope).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(desktopPrivacyButton).toBeVisible();
+    await expect(selectedScope).toBeVisible();
     await back.click();
     await expect(accountPage.selectButton).toHaveText('2 transactions');
 
@@ -804,10 +815,16 @@ test.describe('Accounts', () => {
     await expect(
       results.getByRole('button', { name: 'Matched 201', exact: true }),
     ).toBeVisible();
+    const desktopPrivacyButton = page.getByRole('button', {
+      name: /^(Enable|Disable) privacy mode$/,
+    });
+    await expect(desktopPrivacyButton).toBeVisible();
     await page.setViewportSize({ width: 460, height: 800 });
+    await expect(desktopPrivacyButton).toBeHidden();
     const search = results.getByRole('searchbox', {
       name: 'Search Amazon match results',
     });
+    await expect(search).toBeVisible();
     await search.fill('Synthetic item 200');
     await expect(results.getByRole('status')).toContainText(
       '200 hidden by filters',
@@ -821,6 +838,9 @@ test.describe('Accounts', () => {
     await expect(checkbox).not.toBeChecked();
     await expect(results.getByRole('status')).toContainText('200 selected');
     await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(desktopPrivacyButton).toBeVisible();
+    await expect(search).toHaveValue('Synthetic item 200');
+    await expect(results.getByRole('status')).toContainText('200 selected');
     await search.clear();
     const lastRow = results
       .getByRole('row')
@@ -837,8 +857,11 @@ test.describe('Accounts', () => {
     await expect(
       results.getByRole('button', { name: /Attach selected/ }),
     ).toBeVisible();
+    await page.setViewportSize({ width: 460, height: 800 });
+    await expect(desktopPrivacyButton).toBeHidden();
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
     await page.getByRole('button', { name: 'Discard and leave' }).click();
+    await expect(page.getByLabel('Transaction list')).toBeVisible();
   });
 
   test('creates a new account and views the initial balance transaction', async () => {
