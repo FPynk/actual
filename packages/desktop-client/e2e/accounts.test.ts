@@ -597,6 +597,250 @@ test.describe('Accounts', () => {
     ).toBeVisible();
   });
 
+  test('Amazon Review restores purchase eligibility after removing a cross-account attachment', async () => {
+    test.setTimeout(120_000);
+    await page.evaluate(async () => {
+      const accounts = await window.$send('accounts-get');
+      const first = accounts.find(row => row.name === 'Bank of America');
+      const second = accounts.find(row => row.name === 'Ally Savings');
+      if (!first || !second) throw new Error('Missing synthetic demo accounts');
+      const payee = await window.$send('payee-create', {
+        name: 'Amazon Mktpl*FIN136',
+      });
+      await window.$send('transactions-batch-update', {
+        added: [
+          {
+            id: crypto.randomUUID(),
+            account: first.id,
+            date: '2026-12-01',
+            payee,
+            amount: -5311,
+            notes: 'FIN136 first purchase',
+          },
+          {
+            id: crypto.randomUUID(),
+            account: second.id,
+            date: '2026-12-01',
+            payee,
+            amount: -5311,
+            notes: 'FIN136 second purchase',
+          },
+          {
+            id: crypto.randomUUID(),
+            account: second.id,
+            date: '2026-12-01',
+            payee,
+            amount: 500,
+            notes: 'FIN136 separate refund',
+          },
+        ],
+      });
+    });
+    const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+    await writer.add(
+      'Your Amazon Orders/Order History.csv',
+      new TextReader(
+        [
+          'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity',
+          'order-fin136,USD,Coffee,30.86,2026-11-30,2026-11-30,Closed,1',
+          'order-fin136,USD,Snacks,12.98,2026-11-30,2026-12-01,Closed,1',
+          'order-fin136,USD,Cereal,9.27,2026-11-30,2026-12-01,Closed,1',
+        ].join('\n'),
+      ),
+    );
+    await writer.add(
+      'Your Returns & Refunds/Refund Details.csv',
+      new TextReader(
+        'Order ID,Currency,Refund Amount,Refund Date,Payment Status\norder-fin136,USD,5.00,2026-12-01,Completed',
+      ),
+    );
+    await writer.add(
+      'Additional Data/Your Orders.Returns.1/Your Orders.Returns.1.csv',
+      new TextReader(
+        'Order ID,Currency Code,Refund Amount,Refund Destination\norder-fin136,USD,5.00,CreditCard',
+      ),
+    );
+    const zip = await writer.close();
+    const file = {
+      name: 'synthetic-cross-account.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await zip.arrayBuffer()),
+    };
+    const openReview = async () => {
+      await page.getByRole('button', { name: 'Amazon Review' }).click();
+      await page.getByLabel('Amazon export ZIP').setInputFiles(file);
+      await expect(
+        page.getByText('Order history', { exact: true }),
+      ).toBeVisible();
+      const currency = page.getByLabel(
+        'Currency of the transactions in this budget',
+      );
+      if (await currency.isVisible()) await currency.selectOption('USD');
+      await page.getByRole('button', { name: 'Find matches' }).click();
+      return page.getByRole('region', { name: 'Amazon match results' });
+    };
+    const leaveReview = async () => {
+      await page.getByRole('button', { name: 'Back to Accounts' }).click();
+      await page.getByRole('button', { name: 'Discard and leave' }).click();
+    };
+
+    accountPage = await navigation.goToAccountPage('Bank of America');
+    await accountPage.waitFor();
+    await page
+      .getByPlaceholder('Search', { exact: true })
+      .fill('FIN136 first purchase');
+    let results = await openReview();
+    await expect(
+      results.getByRole('button', { name: 'Matched 1', exact: true }),
+    ).toBeVisible();
+    await results.getByRole('button', { name: /Attach selected/ }).click();
+    await page
+      .getByRole('dialog', { name: 'Confirm Amazon attachments' })
+      .getByRole('button', { name: 'Confirm attachments' })
+      .click();
+    await expect(page.getByText('1 transactions updated.')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to Accounts' }).click();
+
+    accountPage = await navigation.goToAccountPage('Ally Savings');
+    await accountPage.waitFor();
+    await page.getByPlaceholder('Search', { exact: true }).fill('FIN136');
+    results = await openReview();
+    await expect(
+      results.getByRole('button', { name: 'Matched 1', exact: true }),
+    ).toBeVisible();
+    await expect(
+      results.getByRole('button', { name: 'Unmatched 1', exact: true }),
+    ).toBeVisible();
+    await expect(
+      results.getByText('Refund · Original order items'),
+    ).toBeVisible();
+    await leaveReview();
+
+    accountPage = await navigation.goToAccountPage('Bank of America');
+    await accountPage.waitFor();
+    await page
+      .getByPlaceholder('Search', { exact: true })
+      .fill('FIN136 first purchase');
+    const notes = accountPage.transactionTableRow
+      .filter({ hasText: 'FIN136 first purchase' })
+      .getByTestId('notes');
+    await expect(notes).toContainText('[Amazon Order: order-fin136]');
+    await notes.click();
+    await page
+      .getByRole('combobox', { name: 'Notes' })
+      .fill('FIN136 first purchase');
+    await page.keyboard.press('Tab');
+    await expect(notes).toHaveText('FIN136 first purchase');
+
+    accountPage = await navigation.goToAccountPage('Ally Savings');
+    await accountPage.waitFor();
+    await page.getByPlaceholder('Search', { exact: true }).fill('FIN136');
+    results = await openReview();
+    await expect(
+      results.getByRole('button', { name: 'Matched 2', exact: true }),
+    ).toBeVisible();
+    await expect(
+      results.getByText('Refund · Original order items'),
+    ).toBeVisible();
+    await leaveReview();
+  });
+
+  test('Amazon Review keeps hundreds of matches usable at narrow and wide widths', async () => {
+    test.setTimeout(120_000);
+    await page.evaluate(async () => {
+      const account = (await window.$send('accounts-get')).find(
+        row => row.name === 'Bank of America',
+      );
+      if (!account) throw new Error('Missing synthetic demo account');
+      const payee = await window.$send('payee-create', {
+        name: 'Amazon Mktpl*FIN136LARGE',
+      });
+      await window.$send('transactions-batch-update', {
+        added: Array.from({ length: 201 }, (_, index) => ({
+          id: crypto.randomUUID(),
+          account: account.id,
+          date: '2026-12-01',
+          payee,
+          amount: -(10000 + index),
+          notes: `FIN136 large fixture ${index}`,
+        })),
+      });
+    });
+    const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+    await writer.add(
+      'Your Amazon Orders/Order History.csv',
+      new TextReader(
+        [
+          'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity',
+          ...Array.from(
+            { length: 201 },
+            (_, index) =>
+              `order-${index},USD,Synthetic item ${index},${((10000 + index) / 100).toFixed(2)},2026-12-01,2026-12-01,Closed,1`,
+          ),
+        ].join('\n'),
+      ),
+    );
+    const zip = await writer.close();
+    accountPage = await navigation.goToAccountPage('Bank of America');
+    await accountPage.waitFor();
+    await page
+      .getByPlaceholder('Search', { exact: true })
+      .fill('FIN136 large fixture');
+    await page.getByRole('button', { name: 'Amazon Review' }).click();
+    await page.getByLabel('Amazon export ZIP').setInputFiles({
+      name: 'synthetic-large-orders.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await zip.arrayBuffer()),
+    });
+    await expect(
+      page.getByText('Order history', { exact: true }),
+    ).toBeVisible();
+    const currency = page.getByLabel(
+      'Currency of the transactions in this budget',
+    );
+    if (await currency.isVisible()) await currency.selectOption('USD');
+    await page.getByRole('button', { name: 'Find matches' }).click();
+    const results = page.getByRole('region', { name: 'Amazon match results' });
+    await expect(
+      results.getByRole('button', { name: 'Matched 201', exact: true }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 460, height: 800 });
+    const search = results.getByRole('searchbox', {
+      name: 'Search Amazon match results',
+    });
+    await search.fill('Synthetic item 200');
+    await expect(results.getByRole('status')).toContainText(
+      '200 hidden by filters',
+    );
+    const visibleRow = results
+      .getByRole('row')
+      .filter({ hasText: 'Synthetic item 200' });
+    const checkbox = visibleRow.getByRole('checkbox');
+    await checkbox.focus();
+    await page.keyboard.press('Space');
+    await expect(checkbox).not.toBeChecked();
+    await expect(results.getByRole('status')).toContainText('200 selected');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await search.clear();
+    const lastRow = results
+      .getByRole('row')
+      .filter({ hasText: 'Synthetic item 200' });
+    await lastRow.scrollIntoViewIfNeeded();
+    const rowBox = await lastRow.boundingBox();
+    const containerBox = await results
+      .getByRole('region', { name: 'Review transactions' })
+      .boundingBox();
+    if (!rowBox || !containerBox) throw new Error('Review row is not laid out');
+    expect(rowBox.y + rowBox.height).toBeLessThanOrEqual(
+      containerBox.y + containerBox.height + 1,
+    );
+    await expect(
+      results.getByRole('button', { name: /Attach selected/ }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await page.getByRole('button', { name: 'Discard and leave' }).click();
+  });
+
   test('creates a new account and views the initial balance transaction', async () => {
     accountPage = await navigation.createAccount({
       name: 'New Account',

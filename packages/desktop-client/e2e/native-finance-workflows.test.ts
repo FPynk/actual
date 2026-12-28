@@ -1360,10 +1360,20 @@ test.describe('Native finance workflows', () => {
       name: 'Apply 1 categories',
     });
     await expect(generateSuggestions).toBeDisabled();
+    expect(providerRequest).toBeUndefined();
     await acceptDisclosure.check();
     await generateSuggestions.click();
     await expect(page.getByText('1 suggestions selected.')).toBeVisible();
-    expect(JSON.stringify(providerRequest)).not.toContain(privateNote);
+    expect(providerRequest).toEqual(
+      expect.objectContaining({
+        candidates: expect.arrayContaining([
+          expect.objectContaining({
+            description: 'Categorization test',
+            notes: privateNote,
+          }),
+        ]),
+      }),
+    );
 
     await applyCategory.click();
     await expect(
