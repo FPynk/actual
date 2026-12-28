@@ -220,7 +220,7 @@ describe('finance categorization', () => {
     expect(providerPayload).not.toHaveProperty('notes');
   });
 
-  it('does not send existing purchase notes as categorization evidence', () => {
+  it('includes multiline purchase notes as evidence for the correct transaction', () => {
     const notes = [
       '[amazon-purchase v1 msg:private-source]',
       'Order: Unknown',
@@ -230,19 +230,42 @@ describe('finance categorization', () => {
       'Summary: Previously attached hiking boots',
       '[/amazon-purchase]',
     ].join('\n');
-    const [candidate] = prepareCategorizationCandidates({
-      transactions: [expense({ notes })],
+    const candidates = prepareCategorizationCandidates({
+      transactions: [
+        expense({ notes }),
+        expense({ transactionId: 'other', notes: 'Bank note' }),
+      ],
       includeCategorized: false,
       currency: 'USD',
       decimalPlaces: 2,
       createCandidateId: () => 'opaque-candidate',
     }).candidates;
-    expect(toCategorizationGatewayCandidate(candidate)).not.toHaveProperty(
-      'amazon',
+    expect(toCategorizationGatewayCandidate(candidates[0])).toMatchObject({
+      notes,
+    });
+    expect(toCategorizationGatewayCandidate(candidates[1])).toMatchObject({
+      notes: 'Bank note',
+    });
+  });
+
+  it('omits blank notes and limits long notes without splitting Unicode characters', () => {
+    const candidates = prepareCategorizationCandidates({
+      transactions: [
+        expense({ notes: ' \n ' }),
+        expense({ transactionId: 'long', notes: '🍎'.repeat(1_001) }),
+      ],
+      includeCategorized: false,
+      currency: 'USD',
+      decimalPlaces: 2,
+      createCandidateId: () => 'candidate',
+    }).candidates;
+
+    expect(toCategorizationGatewayCandidate(candidates[0])).not.toHaveProperty(
+      'notes',
     );
-    expect(
-      JSON.stringify(toCategorizationGatewayCandidate(candidate)),
-    ).not.toContain('Previously attached hiking boots');
+    expect(toCategorizationGatewayCandidate(candidates[1])).toMatchObject({
+      notes: '🍎'.repeat(1_000),
+    });
   });
 
   it('sends only bounded reviewed receipt evidence and fingerprints it locally', () => {

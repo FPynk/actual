@@ -1998,6 +1998,7 @@ class AccountInternal extends PureComponent<
               <AmazonReviewPage
                 accountId={accountId}
                 accountName={accountName}
+                onTransactionsChanged={this.refetchTransactions}
                 query={this.paged ? this.getSearchQuery() : undefined}
                 showReconciled={showReconciled}
               />

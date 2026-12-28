@@ -619,6 +619,15 @@ export function AutoCategorizeModal({
                     Settings.
                   </Trans>
                 </Information>
+                <Information>
+                  <Trans>
+                    Transaction notes, including personal text and purchase
+                    details, will be sent to OpenAI when you generate
+                    suggestions. Notes longer than 1,000 characters are
+                    truncated. Attaching an Amazon order does not itself send it
+                    to OpenAI.
+                  </Trans>
+                </Information>
                 <ModalButtons
                   style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8 }}
                 >
@@ -686,27 +695,28 @@ export function AutoCategorizeModal({
                     <Trans>
                       Descriptions, payees, dates, amounts, currency, account
                       names, your selected category names and guidance, and your
-                      custom instruction will be sent to OpenAI to generate
+                      custom instruction and up to the first 1,000 characters of
+                      each transaction note will be sent to OpenAI to generate
                       suggestions. For linked reviewed receipts, the merchant
                       and up to 4,000 characters of the reviewed OCR transcript
                       may also be sent, up to 8 KiB of receipt evidence per
-                      transaction. No receipt image, payment detail, order ID,
-                      personal notes, OpenAI API key, Actual transaction IDs,
-                      attachments, balances, budget name, or unchecked
-                      transactions are sent.
+                      transaction. Notes may include personal text, order IDs,
+                      payment details, or other sensitive information. Receipt
+                      images and unchecked transactions are not sent.
                     </Trans>
                   ) : (
                     <Trans>
                       Descriptions, payees, dates, amounts, currency, account
                       names, your selected category names and guidance, and your
-                      custom instruction will be sent to OpenAI to generate
+                      custom instruction and up to the first 1,000 characters of
+                      each transaction note will be sent to OpenAI to generate
                       suggestions. For linked reviewed receipts, the merchant
                       and up to 4,000 characters of the reviewed OCR transcript
                       may also be sent, up to 8 KiB of receipt evidence per
-                      transaction. No receipt image, payment detail, order ID,
-                      personal notes, OpenAI API key, Actual transaction IDs,
-                      attachments, balances, budget name, or transactions
-                      outside this chosen scope are sent.
+                      transaction. Notes may include personal text, order IDs,
+                      payment details, or other sensitive information. Receipt
+                      images and transactions outside this chosen scope are not
+                      sent.
                     </Trans>
                   )}
                 </Information>

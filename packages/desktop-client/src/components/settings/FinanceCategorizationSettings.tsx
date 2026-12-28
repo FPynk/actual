@@ -820,11 +820,11 @@ export function FinanceCategorizationSettings() {
           <Trans>
             <strong>AI transaction categorization</strong> sends descriptions,
             payees, dates, amounts, currency, account names, your selected
-            category names and guidance, and your custom instruction to OpenAI
-            to generate suggestions. No OpenAI API key, Actual transaction IDs,
-            notes, attachments, balances, budget name, or transactions outside
-            the scope you choose are sent. OpenAI requests use no provider-side
-            response storage.
+            category names and guidance, your custom instruction, and up to the
+            first 1,000 characters of transaction notes to OpenAI to generate
+            suggestions. Notes may contain personal or sensitive information.
+            Transactions outside your chosen scope are not sent. OpenAI requests
+            use no provider-side response storage.
           </Trans>{' '}
           <Link
             variant="external"

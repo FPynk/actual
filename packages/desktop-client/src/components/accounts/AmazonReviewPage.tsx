@@ -30,11 +30,13 @@ import { AmazonMatchReview } from './AmazonMatchReview';
 export function AmazonReviewPage({
   accountId,
   accountName,
+  onTransactionsChanged,
   query,
   showReconciled,
 }: {
   accountId?: string;
   accountName: string;
+  onTransactionsChanged: () => void;
   query: Query | undefined;
   showReconciled: boolean;
 }) {
@@ -50,6 +52,7 @@ export function AmazonReviewPage({
       ])}
       accountId={accountId}
       accountName={accountName}
+      onTransactionsChanged={onTransactionsChanged}
       selectedIds={selectedIds}
       query={query}
       showReconciled={showReconciled}
@@ -72,12 +75,14 @@ type MatchStage =
 function AmazonReviewSession({
   accountId,
   accountName,
+  onTransactionsChanged,
   selectedIds,
   query,
   showReconciled,
 }: {
   accountId?: string;
   accountName: string;
+  onTransactionsChanged: () => void;
   selectedIds: readonly string[];
   query: Query | undefined;
   showReconciled: boolean;
@@ -190,6 +195,7 @@ function AmazonReviewSession({
         );
         return;
       }
+      onTransactionsChanged();
       setConfirmation(undefined);
       setStage({
         status: 'success',
@@ -200,6 +206,7 @@ function AmazonReviewSession({
         token,
       });
     } catch {
+      onTransactionsChanged();
       setApplyError(
         t(
           'Could not verify the result. Refresh and check transaction Notes before retrying.',
@@ -388,6 +395,7 @@ function AmazonReviewSession({
                   const result = await send('finance/amazon-attachments-undo', {
                     token: stage.token,
                   });
+                  onTransactionsChanged();
                   setApplyError(
                     result.undone
                       ? t('Amazon attachments undone.')
@@ -397,6 +405,7 @@ function AmazonReviewSession({
                   );
                   setStage(undefined);
                 } catch {
+                  onTransactionsChanged();
                   setApplyError(
                     t(
                       'Could not verify whether undo completed. Check transaction Notes before retrying.',

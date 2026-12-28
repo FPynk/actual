@@ -1,5 +1,6 @@
 export const maximumCategorizationCandidates = 5_000;
 export const maximumCategorizationProviderBatchSize = 25;
+export const maximumCategorizationNotesLength = 1_000;
 export const maximumCategorizationReceiptEvidenceBytes = 8 * 1024;
 export const maximumCategorizationReceiptMerchantLength = 128;
 export const maximumCategorizationReceiptTranscriptLength = 4_000;
@@ -52,6 +53,7 @@ export type PreparedCategorizationCandidate = {
   description?: string;
   direction: CategorizationTransactionDirection;
   fingerprint: string;
+  notes?: string;
   payee?: string;
   receiptEvidence?: CategorizationReceiptEvidence;
   transactionId: string;
@@ -81,6 +83,7 @@ export type CategorizationGatewayCandidate = {
   date: string;
   description?: string;
   direction: CategorizationTransactionDirection;
+  notes?: string;
   payee?: string;
   receipt?: {
     merchant?: string;
@@ -327,6 +330,11 @@ export function prepareCategorizationCandidates({
         transactionFingerprint,
         null,
       ),
+      notes: transaction.notes?.trim()
+        ? Array.from(transaction.notes)
+            .slice(0, maximumCategorizationNotesLength)
+            .join('')
+        : undefined,
       payee:
         payeeName && payeeName !== importedDescription ? payeeName : undefined,
       transactionId: transaction.transactionId,
@@ -362,6 +370,7 @@ export function toCategorizationGatewayCandidate(
     date: candidate.date,
     description: candidate.description,
     direction: candidate.direction,
+    ...(candidate.notes !== undefined ? { notes: candidate.notes } : {}),
     payee: candidate.payee,
     ...toCategorizationGatewayReceipt(candidate.receiptEvidence),
   };
