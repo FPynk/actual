@@ -35,6 +35,9 @@ async function expectModelPickerLayout(page: Page) {
   const listbox = page.getByRole('listbox', {
     name: 'Available OpenAI models',
   });
+  await listbox.evaluate(element => {
+    element.scrollTop = 0;
+  });
   const layoutItems = listbox.locator('h3, [role="option"]');
   const [searchBox, refreshBox, listboxBox] = await Promise.all([
     search.boundingBox(),
