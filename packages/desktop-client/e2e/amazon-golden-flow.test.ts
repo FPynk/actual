@@ -116,8 +116,9 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
       new TextReader(
         [
           'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity',
-          '112-1234567-1234567,USD,Synthetic coffee,30.86,2026-11-30,2026-12-01,Closed,1',
-          '112-1234567-1234567,USD,Synthetic pantry snacks,22.25,2026-11-30,2026-12-01,Closed,1',
+          '112-1234567-1234567,USD,Synthetic coffee,30.86,2026-11-30,2026-11-30,Closed,1',
+          '112-1234567-1234567,USD,Synthetic pantry snacks,12.98,2026-11-30,2026-12-01,Closed,1',
+          '112-1234567-1234567,USD,Synthetic cereal,9.27,2026-11-30,2026-12-01,Closed,1',
         ].join('\n'),
       ),
     );
@@ -151,6 +152,7 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
     const results = page.getByRole('region', { name: 'Amazon match results' });
     await expect(results.getByText('Synthetic coffee')).toBeVisible();
     await expect(results.getByText('Synthetic pantry snacks')).toBeVisible();
+    await expect(results.getByText('Synthetic cereal')).toBeVisible();
     await pauseForVideo();
     await results.getByRole('button', { name: /Attach selected/ }).click();
     const confirmation = page.getByRole('dialog', {
