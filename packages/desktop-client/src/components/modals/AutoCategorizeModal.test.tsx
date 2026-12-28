@@ -292,6 +292,7 @@ describe('AutoCategorizeModal selected scope', () => {
             date: '2026-08-01',
             id: 'unchecked-expense',
             imported_payee: 'Unchecked merchant',
+            notes: 'Unselected private note',
           },
         ].filter(transaction => transaction.id !== 'unchecked-expense'),
       };
@@ -348,7 +349,9 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(
       screen.getByText(/Skipped ineligible selected rows: 0\./),
     ).toBeVisible();
-    expect(screen.getByText(/unchecked transactions are sent/)).toBeVisible();
+    expect(
+      screen.getByText(/unchecked transactions are not sent/),
+    ).toBeVisible();
     expect(
       mocks.aqlQuery.mock.calls[0][0].serialize().filterExpressions,
     ).toEqual([{ id: { $oneof: ['checked-expense', 'checked-income'] } }]);
@@ -408,6 +411,9 @@ describe('AutoCategorizeModal selected scope', () => {
     });
     expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(
       'Unchecked merchant',
+    );
+    expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(
+      'Unselected private note',
     );
   });
 
@@ -469,9 +475,103 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('sends reviewed receipt evidence after consent without sharing transaction notes', async () => {
+  it('does not send notes removed after eligibility review', async () => {
     const user = userEvent.setup();
+    const transaction = {
+      account: 'account-1',
+      amount: -1234,
+      date: '2026-08-01',
+      id: 'checked-expense',
+      imported_payee: 'Corner Shop',
+      notes: 'sensitive note removed before sending',
+    };
+    mocks.aqlQuery.mockResolvedValueOnce({ data: [transaction] });
     mocks.aqlQuery.mockResolvedValueOnce({
+      data: [{ ...transaction, notes: '' }],
+    });
+    render(
+      <AutoCategorizeModal
+        currentQuery="{}"
+        initialScope="selected"
+        onApplied={vi.fn()}
+        onCreateRule={vi.fn()}
+        selectedTransactionIds={['checked-expense']}
+      />,
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Review eligible transactions' }),
+    );
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: 'I understand and want to generate suggestions for this run',
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Generate suggestions' }),
+    );
+    expect(await screen.findByText(/changed since review/i)).toBeVisible();
+    expect(
+      mocks.send.mock.calls.some(([name]) => name === 'finance-categorize'),
+    ).toBe(false);
+  });
+
+  it('continues with a later unchanged batch when an earlier batch changes', async () => {
+    const user = userEvent.setup();
+    const transactions = Array.from({ length: 26 }, (_, index) => ({
+      account: 'account-1',
+      amount: -1234,
+      date: '2026-08-01',
+      id: `row-${index}`,
+      imported_payee: `Merchant ${index}`,
+      notes: index === 0 ? 'removed secret' : `note ${index}`,
+    }));
+    let queryCount = 0;
+    mocks.aqlQuery.mockImplementation(async query => {
+      const ids: unknown = query.serialize().filterExpressions[0].id.$oneof;
+      if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) {
+        throw new Error('Expected selected transaction IDs');
+      }
+      queryCount++;
+      return {
+        data: transactions
+          .filter(row => ids.includes(row.id))
+          .map(row =>
+            queryCount > 1 && row.id === 'row-0' ? { ...row, notes: '' } : row,
+          ),
+      };
+    });
+    render(
+      <AutoCategorizeModal
+        currentQuery="{}"
+        initialScope="selected"
+        onApplied={vi.fn()}
+        onCreateRule={vi.fn()}
+        selectedTransactionIds={transactions.map(row => row.id)}
+      />,
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Review eligible transactions' }),
+    );
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: 'I understand and want to generate suggestions for this run',
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Generate suggestions' }),
+    );
+    expect(await screen.findByText(/changed since review/i)).toBeVisible();
+    const requests = mocks.send.mock.calls.filter(
+      ([name]) => name === 'finance-categorize',
+    );
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests)).not.toContain('removed secret');
+    expect(JSON.stringify(requests)).toContain('note 25');
+  });
+
+  it('sends transaction notes and reviewed receipt evidence only after consent', async () => {
+    const user = userEvent.setup();
+    mocks.aqlQuery.mockResolvedValue({
       data: [
         {
           account: 'account-1',
@@ -534,6 +634,7 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(
       screen.getByText(/up to 4,000 characters of the reviewed OCR transcript/),
     ).toBeVisible();
+    expect(screen.getByText(/Notes may include personal text/)).toBeVisible();
     expect(
       screen.queryByText(/Amazon purchase details/),
     ).not.toBeInTheDocument();
@@ -553,6 +654,7 @@ describe('AutoCategorizeModal selected scope', () => {
         categories: expect.any(Array),
         candidates: expect.arrayContaining([
           expect.objectContaining({
+            notes: expect.stringContaining('Summary: Hiking boots'),
             receipt: {
               merchant: 'Corner Shop',
               transcript: 'Reviewed apples and milk receipt transcript',
@@ -563,13 +665,6 @@ describe('AutoCategorizeModal selected scope', () => {
     });
     expect(JSON.stringify(mocks.send.mock.calls)).not.toContain('line_items');
     expect(JSON.stringify(mocks.send.mock.calls)).not.toContain('Visa 1234');
-    expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(
-      'private-note-sentinel',
-    );
-    expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(
-      'private-source',
-    );
-    expect(JSON.stringify(mocks.send.mock.calls)).not.toContain('Hiking boots');
   });
 
   it('explains zero-value rows that are skipped from a mixed selected scope', async () => {
@@ -673,9 +768,11 @@ describe('AutoCategorizeModal selected scope', () => {
       ),
     ).toBeVisible();
     expect(
-      screen.getByText(/transactions outside this chosen scope are sent/),
+      screen.getByText(/transactions outside this chosen scope are not sent/),
     ).toBeVisible();
-    expect(screen.queryByText(/unchecked transactions are sent/)).toBeNull();
+    expect(
+      screen.queryByText(/unchecked transactions are not sent/),
+    ).toBeNull();
   });
 
   it('keeps proposal selections independent when rows are unchecked and rechecked', async () => {

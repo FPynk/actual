@@ -1,8 +1,32 @@
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { parseHTTPSConfig } from './app';
+import { handlers, parseHTTPSConfig } from './app';
+
+it('rejects malformed finance JSON without logging private note contents', async () => {
+  const previousEnvironment = handlers.get('env');
+  handlers.set('env', 'production');
+  const log = vi.spyOn(console, 'error').mockReturnValue(undefined);
+  try {
+    const response = await request(handlers)
+      .post('/finance/categorize')
+      .set('Content-Type', 'application/json')
+      .send('{"notes":"private-note-sentinel"');
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(
+      'private-note-sentinel',
+    );
+    expect(JSON.stringify(response.body)).not.toContain(
+      'private-note-sentinel',
+    );
+    expect(response.text).not.toContain('private-note-sentinel');
+  } finally {
+    log.mockRestore();
+    handlers.set('env', previousEnvironment);
+  }
+});
 
 describe('parseHTTPSConfig', () => {
   it('converts escaped newlines in PEM values to real newlines', () => {

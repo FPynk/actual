@@ -20,7 +20,7 @@ import type {
   CategorizationProposal,
   PreparedCategorizationCandidate,
 } from '@actual-app/core/shared/finance-categorization';
-import type { QueryState } from '@actual-app/core/shared/query';
+import type { Query, QueryState } from '@actual-app/core/shared/query';
 import { defaultFinanceCategorizationSettings } from '@actual-app/core/types/finance';
 import type { FinanceCategorizationSettings } from '@actual-app/core/types/finance';
 import type { Receipt } from '@actual-app/core/types/receipts';
@@ -243,6 +243,12 @@ export function AutoCategorizeModal({
     }
   };
 
+  const readCategorizationPage = async (query: Query) => {
+    if (!isMountedRef.current) return [];
+    const { data } = await aqlQuery(query);
+    return data as CategorizationQueryRow[];
+  };
+
   const prepareScope = async () => {
     if (isPreparingScope.current) return;
     setError(null);
@@ -270,11 +276,7 @@ export function AutoCategorizeModal({
         currency: normalizeCategorizationCurrencyCode(format.currency.code),
         decimalPlaces: format.currency.decimalPlaces,
         createCandidateId: uuidv4,
-        readPage: async query => {
-          if (!isMountedRef.current) return [];
-          const { data } = await aqlQuery(query);
-          return data as CategorizationQueryRow[];
-        },
+        readPage: readCategorizationPage,
       });
       if (!isMountedRef.current) return;
       if (resolved.exceededMaximum) {
@@ -316,6 +318,7 @@ export function AutoCategorizeModal({
     setAcceptedDisclosure(false);
     setStage('requesting');
     try {
+      let changedBatchCount = 0;
       const receiptList = await send('receipts/list');
       const receipts = Array.isArray(receiptList) ? receiptList : [];
       const receiptsByTransactionId = new Map<string, Receipt>();
@@ -335,6 +338,36 @@ export function AutoCategorizeModal({
         allowedCategoryIds,
         signal: controller.signal,
         requestBatch: async batch => {
+          const current = await prepareCategorizationScopeCandidates({
+            scope: {
+              kind: 'selected',
+              transactionIds: batch.map(candidate => candidate.transactionId),
+            },
+            ...preparedEligibility,
+            currency: normalizeCategorizationCurrencyCode(format.currency.code),
+            decimalPlaces: format.currency.decimalPlaces,
+            createCandidateId: uuidv4,
+            readPage: readCategorizationPage,
+          });
+          if (controller.signal.aborted || !isMountedRef.current) {
+            return { error: 'aborted' };
+          }
+          const currentByTransactionId = new Map(
+            current.candidates.map(candidate => [
+              candidate.transactionId,
+              candidate,
+            ]),
+          );
+          if (
+            batch.some(
+              candidate =>
+                currentByTransactionId.get(candidate.transactionId)
+                  ?.transactionFingerprint !== candidate.transactionFingerprint,
+            )
+          ) {
+            changedBatchCount++;
+            return { error: 'transactions-changed' };
+          }
           const result = await send('finance-categorize', {
             model: settings.model,
             categorization_instruction: settings.masterPrompt,
@@ -403,19 +436,24 @@ export function AutoCategorizeModal({
         );
       } else if (result.outcome === 'failed') {
         setError(
-          nextReviewRows.length > 0
+          changedBatchCount > 0
             ? t(
-                '{{count}} transactions failed. Review the suggestions from successful batches. No transactions were changed.',
+                'Some transactions changed since review. Review the scope again before sending them. {{count}} transactions were not analyzed.',
                 { count: failed },
               )
-            : t(
-                'No suggestions could be generated. {{count}} transactions failed. No transactions were changed.',
-                { count: failed },
-              ),
+            : nextReviewRows.length > 0
+              ? t(
+                  '{{count}} transactions failed. Review the suggestions from successful batches. No transactions were changed.',
+                  { count: failed },
+                )
+              : t(
+                  'No suggestions could be generated. {{count}} transactions failed. No transactions were changed.',
+                  { count: failed },
+                ),
         );
       }
       if (nextReviewRows.length === 0) {
-        setStage('consent');
+        setStage(changedBatchCount > 0 ? 'setup' : 'consent');
         return;
       }
       setReviewRows(nextReviewRows);
@@ -619,6 +657,15 @@ export function AutoCategorizeModal({
                     Settings.
                   </Trans>
                 </Information>
+                <Information>
+                  <Trans>
+                    Transaction notes, including personal text and purchase
+                    details, will be sent to OpenAI when you generate
+                    suggestions. Notes longer than 1,000 characters are
+                    truncated. Attaching an Amazon order does not itself send it
+                    to OpenAI.
+                  </Trans>
+                </Information>
                 <ModalButtons
                   style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8 }}
                 >
@@ -686,27 +733,28 @@ export function AutoCategorizeModal({
                     <Trans>
                       Descriptions, payees, dates, amounts, currency, account
                       names, your selected category names and guidance, and your
-                      custom instruction will be sent to OpenAI to generate
+                      custom instruction and up to the first 1,000 characters of
+                      each transaction note will be sent to OpenAI to generate
                       suggestions. For linked reviewed receipts, the merchant
                       and up to 4,000 characters of the reviewed OCR transcript
                       may also be sent, up to 8 KiB of receipt evidence per
-                      transaction. No receipt image, payment detail, order ID,
-                      personal notes, OpenAI API key, Actual transaction IDs,
-                      attachments, balances, budget name, or unchecked
-                      transactions are sent.
+                      transaction. Notes may include personal text, order IDs,
+                      payment details, or other sensitive information. Receipt
+                      images and unchecked transactions are not sent.
                     </Trans>
                   ) : (
                     <Trans>
                       Descriptions, payees, dates, amounts, currency, account
                       names, your selected category names and guidance, and your
-                      custom instruction will be sent to OpenAI to generate
+                      custom instruction and up to the first 1,000 characters of
+                      each transaction note will be sent to OpenAI to generate
                       suggestions. For linked reviewed receipts, the merchant
                       and up to 4,000 characters of the reviewed OCR transcript
                       may also be sent, up to 8 KiB of receipt evidence per
-                      transaction. No receipt image, payment detail, order ID,
-                      personal notes, OpenAI API key, Actual transaction IDs,
-                      attachments, balances, budget name, or transactions
-                      outside this chosen scope are sent.
+                      transaction. Notes may include personal text, order IDs,
+                      payment details, or other sensitive information. Receipt
+                      images and transactions outside this chosen scope are not
+                      sent.
                     </Trans>
                   )}
                 </Information>

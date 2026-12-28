@@ -447,6 +447,7 @@ class AccountInternal extends PureComponent<
     }
     if (this.paged) {
       this.paged.unsubscribe();
+      this.paged = null;
     }
   }
 
@@ -1998,6 +1999,7 @@ class AccountInternal extends PureComponent<
               <AmazonReviewPage
                 accountId={accountId}
                 accountName={accountName}
+                onTransactionsChanged={this.refetchTransactions}
                 query={this.paged ? this.getSearchQuery() : undefined}
                 showReconciled={showReconciled}
               />

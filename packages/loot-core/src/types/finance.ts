@@ -124,6 +124,7 @@ export type FinanceCategorizationCandidate = {
   date: string;
   description?: string;
   direction: 'inflow' | 'outflow';
+  notes?: string;
   payee?: string;
   receipt?: {
     merchant?: string;

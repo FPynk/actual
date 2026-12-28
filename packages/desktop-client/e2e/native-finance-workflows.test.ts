@@ -35,6 +35,9 @@ async function expectModelPickerLayout(page: Page) {
   const listbox = page.getByRole('listbox', {
     name: 'Available OpenAI models',
   });
+  await listbox.evaluate(element => {
+    element.scrollTop = 0;
+  });
   const layoutItems = listbox.locator('h3, [role="option"]');
   const [searchBox, refreshBox, listboxBox] = await Promise.all([
     search.boundingBox(),
@@ -892,10 +895,14 @@ test.describe('Native finance workflows', () => {
     await expectModelPickerLayout(page);
     await page.setViewportSize({ width: 320, height: 800 });
     await expectModelPickerLayout(page);
+
+    // Switching to the desktop settings layout remounts the model picker.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await reloadAndOpenCategorizationSettings(page);
     await page.evaluate(() => {
       document.body.style.zoom = '1.25';
     });
+    await search.click();
     await expectModelPickerLayout(page);
   });
 
@@ -1360,10 +1367,20 @@ test.describe('Native finance workflows', () => {
       name: 'Apply 1 categories',
     });
     await expect(generateSuggestions).toBeDisabled();
+    expect(providerRequest).toBeUndefined();
     await acceptDisclosure.check();
     await generateSuggestions.click();
     await expect(page.getByText('1 suggestions selected.')).toBeVisible();
-    expect(JSON.stringify(providerRequest)).not.toContain(privateNote);
+    expect(providerRequest).toEqual(
+      expect.objectContaining({
+        candidates: expect.arrayContaining([
+          expect.objectContaining({
+            description: 'Categorization test',
+            notes: privateNote,
+          }),
+        ]),
+      }),
+    );
 
     await applyCategory.click();
     await expect(

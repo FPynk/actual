@@ -27,6 +27,7 @@ import { listen } from './util/server-listen';
 const debugSensitive = createDebug('actual-sensitive:server');
 
 const app = express();
+export { app as handlers };
 
 process.on('unhandledRejection', reason => {
   console.log('Unhandled rejection');
@@ -48,6 +49,26 @@ if (process.env.NODE_ENV !== 'development') {
 }
 
 app.use(express.json({ limit: `${config.get('upload.fileSizeLimitMB')}mb` }));
+app.use(
+  '/finance',
+  (
+    error: unknown,
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction,
+  ) => {
+    const status =
+      typeof error === 'object' &&
+      error !== null &&
+      'status' in error &&
+      typeof error.status === 'number' &&
+      error.status >= 400 &&
+      error.status < 600
+        ? error.status
+        : 500;
+    res.status(status).send({ status: 'error', reason: 'invalid-request' });
+  },
+);
 
 app.use(
   express.raw({

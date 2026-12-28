@@ -107,6 +107,8 @@ export function FinancesApp() {
   useMetaThemeColor(theme.mobileViewTheme);
 
   const location = useLocation();
+  // The register owns the active review. Keep it mounted across the breakpoint.
+  const isAmazonReviewOpen = Boolean(location.state?.amazonReview);
   const dispatch = useDispatch();
   const { t } = useTranslation();
 
@@ -526,7 +528,10 @@ export function FinancesApp() {
                           FallbackComponent={FeatureErrorFallback}
                           resetKeys={[location.pathname]}
                         >
-                          <NarrowAlternate name="Accounts" />
+                          <NarrowAlternate
+                            name="Accounts"
+                            preferWide={isAmazonReviewOpen}
+                          />
                         </ErrorBoundary>
                       }
                     />
@@ -538,7 +543,10 @@ export function FinancesApp() {
                           FallbackComponent={FeatureErrorFallback}
                           resetKeys={[location.pathname]}
                         >
-                          <NarrowAlternate name="Account" />
+                          <NarrowAlternate
+                            name="Account"
+                            preferWide={isAmazonReviewOpen}
+                          />
                         </ErrorBoundary>
                       }
                     />
