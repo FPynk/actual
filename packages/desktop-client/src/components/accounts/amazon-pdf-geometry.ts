@@ -82,6 +82,8 @@ type Header = {
   y: number;
   left: number;
   right: number;
+  idLaneX: number;
+  idEnd?: number;
   scale: number;
   totalLabelX?: number;
   date: string | null;
@@ -307,27 +309,29 @@ function hasDamagedRightHeader(
       text.startsWith(marker) ||
       partialOrderIdLabel.test(text) ||
       rightHeaderIdPrefix.test(id) ||
-      /^-?\d{7}-\d{0,7}$/.test(id) ||
+      /^(?:\d{0,3}-\d{7}|\d{7})-\d{0,7}$/.test(id) ||
+      /^\d{1,7}-\d{7}$/.test(id) ||
       /^\d{16,18}$/.test(id.replaceAll('-', ''))
     );
   };
   const isPossibleFragment = (text: string) =>
     marker.startsWith(text) ||
     text === '#' ||
-    orderIdPrefixPattern.test(text.replace(/^#/, ''));
+    orderIdPrefixPattern.test(text.replace(/^#/, '')) ||
+    /^(?:-\d{0,7}(?:-\d{0,7})?|\d{4,7}(?:-\d{0,7})?)$/.test(text);
 
   return items.some(start => {
     if (claimedIdRuns.has(start)) return false;
-    let text = compactHeaderEvidence(start.text);
+    const text = compactHeaderEvidence(start.text);
     const inUpperHeaderArea =
       start.y >= PAGE_SEAM_TOP_Y && start.y <= US_PRINT_PAGE_TOP_Y;
-    const possibleMiddleGroup = /^\d{7}$/.test(text);
+    const possibleMiddleGroup = /^(?:\d{7}|-\d{1,7})$/.test(text);
     const possibleClippedTail = /^\d{5}$/.test(text);
     if (
       (possibleMiddleGroup || possibleClippedTail) &&
       inUpperHeaderArea &&
-      headerColumns.some(({ right, scale }) => {
-        const offset = (start.x - right) / scale;
+      headerColumns.some(({ idLaneX, scale }) => {
+        const offset = (start.x - idLaneX) / scale;
         return possibleMiddleGroup
           ? offset >= 20 && offset <= 35
           : offset >= 45 && offset <= 65;
@@ -338,28 +342,42 @@ function hasDamagedRightHeader(
     if (
       /^(?:ord|orde)$/.test(text) &&
       headerColumns.some(
-        ({ right, scale }) => Math.abs(start.x - right) <= 4 * scale,
+        ({ idLaneX, scale }) => Math.abs(start.x - idLaneX) <= 4 * scale,
       )
     ) {
       return true;
     }
     // A clipped or split trailing group can survive farther right than the marker.
-    if (/^-?\d{1,7}$/.test(text)) {
-      const suffixColumn = headerColumns.find(
-        ({ right, scale }) =>
-          start.x >= right + 35 * scale &&
-          start.x <= right + (inUpperHeaderArea ? 76 : 65) * scale,
-      );
-      if (suffixColumn) {
-        const { right, scale } = suffixColumn;
-        const inFullSuffixLane = start.x <= right + 65 * scale;
+    if (
+      /^-?\d{1,7}$/.test(text) &&
+      headerColumns.some(({ idLaneX, idEnd, scale }) => {
+        const inCanonicalLane =
+          start.x >= idLaneX + 35 * scale &&
+          start.x <= idLaneX + (inUpperHeaderArea ? 76 : 65) * scale;
+        const inMeasuredLane =
+          inUpperHeaderArea &&
+          idEnd !== undefined &&
+          start.x >= idEnd - 38 * scale &&
+          start.x <= idEnd + 6 * scale;
+        if (!inCanonicalLane && !inMeasuredLane) return false;
+        const inFullSuffixLane =
+          inCanonicalLane && start.x <= idLaneX + 65 * scale;
         // Short unprefixed remnants need a measured endpoint near the printed ID end.
         const endsNearIdSuffix = (item: AmazonPdfTextItem, digits: string) => {
-          if (!inUpperHeaderArea || !item.width || !/^\d{1,7}$/.test(digits)) {
+          if (!inUpperHeaderArea || !/^\d{1,7}$/.test(digits)) {
             return false;
           }
-          const endOffset = (item.x + item.width - right) / scale;
-          return endOffset >= 66 && endOffset <= 76;
+          // Without a measured width, estimate only to reject ambiguous evidence.
+          const width =
+            item.width && item.width > 0 && Number.isFinite(item.width)
+              ? item.width
+              : compactHeaderEvidence(item.text).length * 2.8 * scale;
+          const end = item.x + width;
+          const endOffset = (end - idLaneX) / scale;
+          return (
+            (endOffset >= 66 && endOffset <= 76) ||
+            (idEnd !== undefined && Math.abs(end - idEnd) <= 6 * scale)
+          );
         };
         if (
           (inFullSuffixLane && /^(?:\d{6,7}|-\d{1,7})$/.test(text)) ||
@@ -372,15 +390,15 @@ function hasDamagedRightHeader(
         for (const next of adjacentLineRuns(
           start,
           items,
-          suffixColumn.scale,
-          suffixColumn.right + 80 * suffixColumn.scale,
+          scale,
+          Math.max(idLaneX + 80 * scale, (idEnd ?? idLaneX) + 6 * scale),
         )) {
-          const gap = textRunGap(previous, next, suffixColumn.scale);
+          const gap = textRunGap(previous, next, scale);
           const digits = compactHeaderEvidence(next.text);
           if (
             claimedIdRuns.has(next) ||
             gap === null ||
-            gap > 2 * suffixColumn.scale ||
+            gap > 2 * scale ||
             !/^\d{1,6}$/.test(digits)
           ) {
             break;
@@ -395,28 +413,36 @@ function hasDamagedRightHeader(
           if (suffix.length > 7) break;
           previous = next;
         }
-      }
+        return false;
+      })
+    ) {
+      return true;
     }
     if (!isHeaderEvidence(text) && !isPossibleFragment(text)) return false;
-    const column = headerColumns.find(
-      ({ right, scale }) =>
-        start.x >= right - 4 * scale && start.x <= right + 40 * scale,
-    );
-    if (!column) return false;
-    if (isHeaderEvidence(text)) return true;
-
-    for (const next of adjacentLineRuns(
-      start,
-      items,
-      column.scale,
-      column.right + 40 * column.scale,
-    )) {
-      if (claimedIdRuns.has(next)) break;
-      text += compactHeaderEvidence(next.text);
-      if (isHeaderEvidence(text)) return true;
-      if (!isPossibleFragment(text)) break;
-    }
-    return false;
+    return headerColumns.some(({ idLaneX, scale }) => {
+      const offset = (start.x - idLaneX) / scale;
+      if (offset < -4 || offset > 40) return false;
+      const isBoundedEvidence = (fragment: string) =>
+        isHeaderEvidence(fragment) ||
+        (inUpperHeaderArea &&
+          offset >= 20 &&
+          offset <= 35 &&
+          /^-\d{1,7}$/.test(fragment));
+      if (isBoundedEvidence(text)) return true;
+      let fragment = text;
+      for (const next of adjacentLineRuns(
+        start,
+        items,
+        scale,
+        idLaneX + 40 * scale,
+      )) {
+        if (claimedIdRuns.has(next)) break;
+        fragment += compactHeaderEvidence(next.text);
+        if (isBoundedEvidence(fragment)) return true;
+        if (!isPossibleFragment(fragment)) break;
+      }
+      return false;
+    });
   });
 }
 
@@ -653,11 +679,24 @@ function findHeaders(
       ? findOrderTotal(items, totalLabel.start, scale, lowerBound, right)
       : null;
     if (bare && (!date || !total)) throw ambiguousHeader();
+    const labelPitch = totalLabel ? totalLabel.start.x - label.start.x : 0;
+    const lastIdRun = orderId.runs.at(-1);
     headers.push({
       orderId: orderId.id,
       y,
       left: label.start.x,
       right,
+      // Bare IDs start after the missing marker; the placed/total columns retain the print layout.
+      idLaneX:
+        bare && labelPitch >= 60 * scale && labelPitch <= 75 * scale
+          ? label.start.x + labelPitch * (303 / 66)
+          : right,
+      idEnd:
+        lastIdRun?.width &&
+        lastIdRun.width > 0 &&
+        Number.isFinite(lastIdRun.width)
+          ? lastIdRun.x + lastIdRun.width
+          : undefined,
       scale,
       totalLabelX: totalLabel?.start.x,
       date,

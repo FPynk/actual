@@ -589,20 +589,89 @@ describe('Amazon order-history geometry', () => {
   it.each([
     { value: '-0000002', x: 462 },
     { value: '–0000002', x: 462 },
+    { value: '-0000000', x: 443, width: 21.2 },
+    { value: '-0000', x: 443 },
+    { value: '0-0000000-0000002', x: 445, width: 43.9 },
+    { value: '00-0000000-0000002', x: 442 },
+    { value: '0000-0000002', x: 452 },
     { value: '0000000-0000002', x: 440 },
     { value: '000-0000000–0000002', x: 418 },
     { value: 'er #', x: 427 },
   ])(
     'does not continue the prior order when damaged ID evidence $value survives',
-    ({ value, x }) => {
+    ({ value, x, width }) => {
       expect(() =>
         parseAmazonPdfPages([
           [...header(600, '0000001'), ...product('Mug', 185, 550)],
-          [text(value, x, 776, 5), ...product('Kettle', 185, 750)],
+          [
+            { ...text(value, x, 776, 5), width },
+            ...product('Kettle', 185, 750),
+          ],
         ]),
       ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
     },
   );
+
+  it.each([
+    {
+      label: 'a corroborated bare ID',
+      idRuns: [{ ...text('000-0000000-0000001', 441, 600, 5), width: 47.9 }],
+    },
+    {
+      label: 'a corroborated clipped marker and ID',
+      idRuns: [
+        { ...text('er #', 427, 600, 5), width: 10 },
+        { ...text('000-0000000-0000001', 438, 600, 5), width: 47.9 },
+      ],
+    },
+    {
+      label: 'a corroborated bare ID with no measured width',
+      idRuns: [text('000-0000000-0000001', 441, 600, 5)],
+    },
+    {
+      label: 'a corroborated bare ID with a wider measured endpoint',
+      idRuns: [{ ...text('000-0000000-0000001', 441, 600, 5), width: 60 }],
+    },
+  ])('uses the actual ID endpoint after recovering $label', ({ idRuns }) => {
+    const firstPage = [
+      ...header(600, '0000001').slice(0, -1),
+      ...idRuns,
+      ...product('Mug', 185, 550),
+    ];
+    const secondPage = product('Kettle', 185, 750);
+    expect(
+      parseAmazonPdfPages([
+        firstPage,
+        [text('02', 521, 776, 5), text('02', 483.34, 690, 5), ...secondPage],
+      ]),
+    ).toMatchObject([
+      {
+        orderId: '000-0000000-0000001',
+        status: 'valid',
+        products: ['Mug', 'Kettle'],
+      },
+    ]);
+    for (const width of [5.56, undefined]) {
+      expect(() =>
+        parseAmazonPdfPages([
+          firstPage,
+          [{ ...text('02', 483.34, 776, 5), width }, ...secondPage],
+        ]),
+      ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+    }
+  });
+
+  it('preserves clipped-ID-shaped item text outside the verified header lane', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(600, '0000001'), ...product('Mug', 185, 550)],
+      product('0-0000000-0000002', 185, 750),
+    ]);
+    expect(order).toMatchObject({
+      orderId: '000-0000000-0000001',
+      status: 'valid',
+      products: ['Mug', '0-0000000-0000002'],
+    });
+  });
 
   it('rejects an explicit complete ID when a competing clipped ID appears earlier in the header lane', () => {
     expect(() =>
