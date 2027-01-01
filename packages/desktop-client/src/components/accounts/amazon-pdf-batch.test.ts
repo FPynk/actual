@@ -114,6 +114,34 @@ describe('reconcileAmazonPdfOrders', () => {
     expect(result.conflictingOrderIds).toEqual([purchase.orderId]);
   });
 
+  it('normalizes an explicit equal before position but preserves a different before position', () => {
+    const copies = [
+      withUnsegmentedText,
+      {
+        ...withUnsegmentedText,
+        unsegmentedProductText: [
+          { ...firstPair, beforeProductIndex: 1 },
+          secondPair,
+        ],
+      },
+    ];
+    expect(reconcileAmazonPdfOrders(copies, 'USD').duplicateCount).toBe(1);
+    const different = {
+      ...withUnsegmentedText,
+      unsegmentedProductText: [
+        { ...firstPair, beforeProductIndex: 0 },
+        secondPair,
+      ],
+    };
+    expect(reconcileAmazonPdfOrders([different], 'USD').orders).toEqual([
+      { ...different, currency: 'USD' },
+    ]);
+    expect(
+      reconcileAmazonPdfOrders([withUnsegmentedText, different], 'USD')
+        .conflictingOrderIds,
+    ).toEqual([purchase.orderId]);
+  });
+
   it.each([
     { ...purchase, status: 'cancelled' as const },
     { ...withUnsegmentedText, unsegmentedProductText: undefined },
@@ -156,6 +184,24 @@ describe('reconcileAmazonPdfOrders', () => {
     { total: '90071992547409.92' },
     { products: [''] },
     { unsegmentedProductText: [] },
+    {
+      unsegmentedProductText: [
+        { ...firstPair, beforeProductIndex: 2 },
+        secondPair,
+      ],
+    },
+    {
+      unsegmentedProductText: [
+        { ...firstPair, beforeProductIndex: -1 },
+        secondPair,
+      ],
+    },
+    {
+      unsegmentedProductText: [
+        firstPair,
+        { ...secondPair, beforeProductIndex: 0 },
+      ],
+    },
     { unsegmentedProductText: [secondPair, firstPair] },
     { unsegmentedProductText: [firstPair, { ...secondPair, productIndex: 3 }] },
     { unsegmentedProductText: [{ ...firstPair, before: '' }, secondPair] },

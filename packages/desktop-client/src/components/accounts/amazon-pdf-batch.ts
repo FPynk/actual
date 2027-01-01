@@ -16,7 +16,8 @@ function signature(item: AmazonPdfOrderObservation) {
     item.date,
     item.total,
     item.products,
-    text?.map(({ productIndex, before, after }) => [
+    text?.map(({ beforeProductIndex, productIndex, before, after }) => [
+      beforeProductIndex ?? productIndex,
       productIndex,
       before,
       after,
@@ -42,12 +43,18 @@ function hasValidProductText({
   return (
     unsegmentedProductText.length > 0 &&
     unsegmentedProductText.every(
-      ({ productIndex, before, after }, index) =>
+      (
+        { productIndex, beforeProductIndex = productIndex, before, after },
+        index,
+      ) =>
         Number.isSafeInteger(productIndex) &&
-        productIndex >= 0 &&
+        Number.isSafeInteger(beforeProductIndex) &&
+        beforeProductIndex >= 0 &&
+        beforeProductIndex <= productIndex &&
         productIndex <= products.length &&
         (index === 0 ||
-          productIndex >= unsegmentedProductText[index - 1].productIndex) &&
+          beforeProductIndex >=
+            unsegmentedProductText[index - 1].productIndex) &&
         before.trim().length > 0 &&
         after.trim().length > 0,
     )

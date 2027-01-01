@@ -437,6 +437,24 @@ describe('Amazon order-history geometry', () => {
     ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
   });
 
+  it.each([
+    { value: '-0000002', x: 462 },
+    { value: '–0000002', x: 462 },
+    { value: '0000000-0000002', x: 440 },
+    { value: '000-0000000–0000002', x: 418 },
+    { value: 'er #', x: 427 },
+  ])(
+    'does not continue the prior order when damaged ID evidence $value survives',
+    ({ value, x }) => {
+      expect(() =>
+        parseAmazonPdfPages([
+          [...header(600, '0000001'), ...product('Mug', 185, 550)],
+          [text(value, x, 776, 5), ...product('Kettle', 185, 750)],
+        ]),
+      ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+    },
+  );
+
   it('rejects an explicit complete ID when a competing clipped ID appears earlier in the header lane', () => {
     expect(() =>
       parseAmazonPdfPages([
@@ -444,6 +462,18 @@ describe('Amazon order-history geometry', () => {
           ...header(600, '0000002').slice(0, -1),
           { ...text('000-00000', 418, 600, 5), width: 30 },
           text('Order # 000-0000000-0000002', 478, 600, 5),
+          ...product('Mug', 185, 550),
+        ],
+      ]),
+    ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+  });
+
+  it('does not repair a lookalike separator into an accepted order ID', () => {
+    expect(() =>
+      parseAmazonPdfPages([
+        [
+          ...header(600, '0000001').slice(0, -1),
+          text('Order # 000-0000000–0000001', 418, 600, 5),
           ...product('Mug', 185, 550),
         ],
       ]),
@@ -511,6 +541,93 @@ describe('Amazon order-history geometry', () => {
       ],
     });
   });
+
+  it.each([
+    {
+      label: 'the first column',
+      prefixX: 185,
+      row: [
+        ...product('Blue edition', 185, 750),
+        ...product('Notebook', 245, 750),
+      ],
+      pair: { productIndex: 1, before: 'Headphones', after: 'Blue edition' },
+    },
+    {
+      label: 'a later column',
+      prefixX: 245,
+      row: [
+        ...product('Notebook', 185, 750),
+        ...product('Blue edition', 245, 750),
+      ],
+      pair: {
+        beforeProductIndex: 1,
+        productIndex: 2,
+        before: 'Headphones',
+        after: 'Blue edition',
+      },
+    },
+  ])(
+    'retains the opening row and the unique aligned continuation in $label',
+    ({ prefixX, row, pair }) => {
+      const [order, nextOrder] = parseAmazonPdfPages([
+        [
+          ...header(120, '0000001'),
+          ...product('Mug', 185, 90),
+          text('Headphones', prefixX, 42),
+        ],
+        [...row, ...header(675, '0000002'), ...product('Kettle', 185, 630)],
+      ]);
+      expect(order).toMatchObject({
+        orderId: '000-0000000-0000001',
+        status: 'valid',
+        products: ['Mug', 'Notebook'],
+        unsegmentedProductText: [pair],
+      });
+      expect(nextOrder).toMatchObject({
+        orderId: '000-0000000-0000002',
+        status: 'valid',
+        products: ['Kettle'],
+      });
+    },
+  );
+
+  it.each([
+    {
+      label: 'two products align with the prefix',
+      prefix: text('Headphones', 188, 42),
+      continuation: [
+        ...product('Notebook', 186, 750),
+        ...product('Blue edition', 190, 750),
+      ],
+    },
+    {
+      label: 'another product has a damaged control',
+      prefix: text('Headphones', 185, 42),
+      continuation: [
+        ...product('Blue edition', 185, 750),
+        text('Notebook', 245, 750),
+        text('Buy it', 263, 730, 5),
+      ],
+    },
+  ])(
+    'does not preserve a continuation pair when $label',
+    ({ prefix, continuation }) => {
+      const [order, nextOrder] = parseAmazonPdfPages([
+        [...header(120, '0000001'), prefix],
+        [
+          ...continuation,
+          ...header(675, '0000002'),
+          ...product('Kettle', 185, 630),
+        ],
+      ]);
+      expect(order.status).toBe('invalid');
+      expect(order.unsegmentedProductText).toBeUndefined();
+      expect(nextOrder).toMatchObject({
+        status: 'valid',
+        products: ['Kettle'],
+      });
+    },
+  );
 
   it.each([
     {
@@ -638,13 +755,6 @@ describe('Amazon order-history geometry', () => {
 
   it.each([
     {
-      label: 'with two adjacent controlled products',
-      continuation: [
-        ...product('Blue edition', 185, 750),
-        ...product('Mug', 245, 750),
-      ],
-    },
-    {
       label: 'without a suffix control',
       continuation: [text('Blue edition', 185, 750)],
     },
@@ -732,6 +842,31 @@ describe('Amazon order-history geometry', () => {
       unsegmentedProductText: [
         { productIndex: 0, before: 'Headphones', after: 'Blue edition' },
         { productIndex: 0, before: 'Notebook', after: 'Large edition' },
+      ],
+    });
+  });
+
+  it('adjusts both fragment slots after removing a previous seam suffix', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(120, '0000001'), text('Headphones', 185, 42)],
+      [...product('Blue edition', 185, 750), text('Notebook', 245, 42)],
+      [
+        ...product('Mug', 185, 750),
+        ...product('Large edition', 245, 750),
+        ...product('Pen', 301, 750),
+      ],
+    ]);
+    expect(order).toMatchObject({
+      status: 'valid',
+      products: ['Mug', 'Pen'],
+      unsegmentedProductText: [
+        { productIndex: 0, before: 'Headphones', after: 'Blue edition' },
+        {
+          beforeProductIndex: 0,
+          productIndex: 1,
+          before: 'Notebook',
+          after: 'Large edition',
+        },
       ],
     });
   });
@@ -896,6 +1031,30 @@ describe('Amazon order-history geometry', () => {
       status: 'invalid',
     });
   });
+
+  it.each([
+    { firstLetter: 'D', expectedStatus: 'invalid', secondLetterX: 200.2 },
+    { firstLetter: 'C', expectedStatus: 'invalid', secondLetterX: 200.2 },
+    { firstLetter: 'D', expectedStatus: 'valid', secondLetterX: 230 },
+  ])(
+    'treats a split $firstLetter/R marker as accounting evidence only when adjacent',
+    ({ firstLetter, expectedStatus, secondLetterX }) => {
+      const [order] = parseAmazonPdfPages([
+        [
+          ...header(600, '0000001').map(item =>
+            item.text === '$11.00' ? { ...item, width: 16 } : item,
+          ),
+          { ...text(firstLetter, 197.5, 592), width: 2.5 },
+          { ...text('R', secondLetterX, 592), width: 2.5 },
+          ...product('Mug', 185, 550),
+        ],
+      ]);
+      expect(order).toMatchObject({
+        status: expectedStatus,
+        total: expectedStatus === 'valid' ? '11.00' : null,
+      });
+    },
+  );
 
   it('excludes cancellations split into runs emitted in reverse order', () => {
     const [order] = parseAmazonPdfPages([

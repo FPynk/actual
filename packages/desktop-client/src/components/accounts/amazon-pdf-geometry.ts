@@ -12,7 +12,8 @@ type NormalizedTextItem = AmazonPdfTextItem & {
 };
 
 type UnsegmentedAmazonPdfProductText = {
-  // Insertion index among complete products; neither fragment counts as an item.
+  // Insertion indices among complete products; the before fragment defaults to the after slot.
+  beforeProductIndex?: number;
   productIndex: number;
   before: string;
   after: string;
@@ -56,7 +57,9 @@ const orderIdEvidence = /\b\d{3}-\d{7}-\d{7}\b/;
 const orderIdPrefixPattern = /^\d{1,3}(?:-\d{0,7}(?:-\d{0,6})?)?$/;
 const rightHeaderIdPrefix = /^\d{3}-(?:\d{0,7}|\d{7}-\d{0,6})$/;
 const orderIdLabel = 'order#';
+const partialOrderIdLabel = /^(?:rder|der|er|r)#/;
 const orderPlacedLabel = 'orderplaced';
+const accountingLabels = ['cr', 'dr'];
 const compactPurchaseControl = 'buyitagain';
 const cancelledLabels = ['cancelled', 'canceled'];
 const months = [
@@ -205,24 +208,28 @@ function findOrderTotal(
   );
   if (!total) return null;
   const { start, end, runs } = total;
-  const hasAmbiguousTotal = items.some(item => {
-    if (
-      runs.includes(item) ||
-      item.y <= lowerBound ||
-      item.x >= right ||
-      Math.abs(item.y - start.y) > 2 * scale
-    ) {
-      return false;
-    }
+  const neighbors = items.filter(
+    item =>
+      !runs.includes(item) &&
+      item.y > lowerBound &&
+      item.x < right &&
+      Math.abs(item.y - start.y) <= 2 * scale,
+  );
+  const hasAmbiguousTotal = neighbors.some(item => {
     if (/^(?:[+\-−–—(]?\s*[$€£¥]\s*\d|\d+[.,]\d{2}$)/u.test(item.text)) {
       return true;
     }
-    if (!/^(?:[-−–—+()]|CR|DR|[\d.,]+)$/iu.test(item.text)) return false;
     const gap =
       item.x < start.x
         ? start.x - item.x - (item.width ?? 0)
         : item.x - end.x - (end.width ?? 30 * scale);
-    return Math.abs(gap) <= 10 * scale;
+    if (Math.abs(gap) > 10 * scale) return false;
+    return (
+      /^(?:[-−–—+()]|CR|DR|[\d.,]+)$/iu.test(item.text) ||
+      (/^[cd]$/i.test(item.text) &&
+        readExactLineLabel(item, neighbors, scale, right, accountingLabels) !==
+          null)
+    );
   });
   if (hasAmbiguousTotal && runs.length > 1) throw ambiguousHeader();
   return hasAmbiguousTotal ? null : total.value;
@@ -294,7 +301,9 @@ function hasDamagedRightHeader(
       text === 'order' ||
       text === '#' ||
       text.startsWith(marker) ||
+      partialOrderIdLabel.test(text) ||
       rightHeaderIdPrefix.test(id) ||
+      /^-?\d{7}-\d{0,7}$/.test(id) ||
       /^\d{16,18}$/.test(id.replaceAll('-', ''))
     );
   };
@@ -305,9 +314,9 @@ function hasDamagedRightHeader(
 
   return items.some(start => {
     if (claimedIdRuns.has(start)) return false;
-    let text = compactText(start.text);
+    let text = compactHeaderEvidence(start.text);
     // A trailing ID group can survive extraction farther right than the marker.
-    if (/^\d{7}$/.test(text)) {
+    if (/^(?:\d{7}|-\d{1,7})$/.test(text)) {
       return headerColumns.some(
         ({ right, scale }) =>
           start.x >= right + 35 * scale && start.x <= right + 65 * scale,
@@ -328,7 +337,7 @@ function hasDamagedRightHeader(
       column.right + 40 * column.scale,
     )) {
       if (claimedIdRuns.has(next)) break;
-      text += compactText(next.text);
+      text += compactHeaderEvidence(next.text);
       if (isHeaderEvidence(text)) return true;
       if (!isPossibleFragment(text)) break;
     }
@@ -455,7 +464,8 @@ function readHeaderOrderId(
         item.x >= left &&
         item.x < right &&
         Math.abs(item.y - start.y) <= 2 * scale &&
-        /^(?:order|#?[\d-]*)$/.test(compactText(item.text)),
+        (/^(?:order|#?[\d-]*)$/.test(compactHeaderEvidence(item.text)) ||
+          partialOrderIdLabel.test(compactText(item.text))),
     )
   ) {
     return null;
@@ -605,6 +615,11 @@ function compactText(text: string) {
   return text.toLowerCase().replace(/\s+/g, '');
 }
 
+function compactHeaderEvidence(text: string) {
+  // Treat lookalike separators as header evidence without repairing any order ID.
+  return compactText(text).replace(/[\u2010-\u2015\u2212]/gu, '-');
+}
+
 function looksLikePurchaseControl(item: AmazonPdfTextItem) {
   const value = compactText(item.text);
   return value.length > 0 && compactPurchaseControl.startsWith(value);
@@ -727,6 +742,7 @@ function collectProducts(
   reachesPageEnd: boolean,
 ) {
   const { left, right, scale } = order.header;
+  const beforeProductIndex = order.products.length;
   const insideOrder = (item: AmazonPdfTextItem) =>
     item.x >= left && item.x < right;
   for (const item of items) {
@@ -766,7 +782,7 @@ function collectProducts(
     else rows.push([control]);
   }
   const usedTitleItems = new Set<AmazonPdfTextItem>();
-  let firstProduct: { start: AmazonPdfTextItem; index: number } | undefined;
+  const firstRowProducts: { start: AmazonPdfTextItem; index: number }[] = [];
   for (const row of rows) {
     row.sort((first, second) => first.x - second.x);
     for (const [index, control] of row.entries()) {
@@ -826,8 +842,11 @@ function collectProducts(
       for (const line of resolvedTitleLines) {
         for (const item of line.runs) usedTitleItems.add(item);
       }
-      if (row === rows[0] && row.length === 1) {
-        firstProduct = { start: title[0], index: order.products.length };
+      if (row === rows[0]) {
+        firstRowProducts.push({
+          start: title[0],
+          index: order.products.length,
+        });
       }
       order.products.push(resolvedTitleLines.map(line => line.text).join(' '));
     }
@@ -838,18 +857,26 @@ function collectProducts(
   order.pageEndProductText = undefined;
   if (pageEndProductText) {
     // Alignment can place both fragments under the order, but cannot establish item count.
+    const [alignedProduct, competingProduct] = firstRowProducts.filter(
+      ({ start }) =>
+        start.y >= PAGE_SEAM_TOP_Y &&
+        start.y <= US_PRINT_PAGE_TOP_Y &&
+        Math.abs(start.x - pageEndProductText.x) <= 4 * scale,
+    );
     if (
       !order.unresolvedProduct &&
       pageEndProductText.pageNumber + 1 === pageNumber &&
-      firstProduct &&
-      firstProduct.start.y >= PAGE_SEAM_TOP_Y &&
-      firstProduct.start.y <= US_PRINT_PAGE_TOP_Y &&
-      Math.abs(firstProduct.start.x - pageEndProductText.x) <= 4 * scale
+      firstRowProducts.length === rows[0]?.length &&
+      alignedProduct &&
+      !competingProduct
     ) {
       order.unsegmentedProductText.push({
-        productIndex: firstProduct.index,
+        ...(beforeProductIndex === alignedProduct.index
+          ? {}
+          : { beforeProductIndex }),
+        productIndex: alignedProduct.index,
         before: pageEndProductText.text,
-        after: order.products[firstProduct.index],
+        after: order.products[alignedProduct.index],
       });
     } else {
       order.unresolvedProduct = true;
@@ -904,9 +931,13 @@ function finishOrder(order: OpenOrder): AmazonPdfOrderObservation {
         (_product, index) => !unsegmentedIndices.has(index),
       ),
       unsegmentedProductText: unsegmentedProductText.map((pair, index) => ({
-        ...pair,
+        before: pair.before,
+        after: pair.after,
         // Subtract the earlier fragment pairs removed from complete products.
         productIndex: pair.productIndex - index,
+        ...(pair.beforeProductIndex === undefined
+          ? {}
+          : { beforeProductIndex: pair.beforeProductIndex - index }),
       })),
     };
   }
