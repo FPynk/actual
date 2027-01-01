@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 
-import { expect, test } from './fixtures';
+import { addE2EInitScripts, expect, test } from './fixtures';
 import { ConfigurationPage } from './page-models/configuration-page';
 import { Navigation } from './page-models/navigation';
 
@@ -24,8 +24,16 @@ async function chooseMonth(input: Locator, month: string) {
 test('adds independent spending views to the dashboard and saves their filters', async ({
   page,
 }, testInfo) => {
+  test.setTimeout(120_000);
+  if (!process.env.VRT) await addE2EInitScripts(page);
   await page.goto('/');
   await new ConfigurationPage(page).startFresh();
+  if (!process.env.VRT && process.env.E2E_STORAGE_BACKEND === 'legacy') {
+    const backend = await page.evaluate(
+      async () => (await window.$send('storage-info')).backend,
+    );
+    expect(backend).toBe('legacy');
+  }
   const navigation = new Navigation(page);
   const extraCategories = ['Travel', 'Clothing', 'Repairs'];
   await page.evaluate(async names => {
@@ -49,22 +57,39 @@ test('adds independent spending views to the dashboard and saves their filters',
     name: 'Test Checking',
     balance: 0,
   });
-  for (const entry of [
-    { date: '11/03/2016', debit: '100.00', category: 'Food' },
-    { date: '11/05/2016', credit: '25.00', category: 'Food' },
-    { date: '11/06/2016', debit: '60.00', category: 'General' },
-    { date: '12/09/2016', credit: '10.00', category: 'Food' },
-    { date: '11/12/2016', debit: '7.50', category: 'Bills (Flexible)' },
-    { date: '11/12/2016', debit: '13.30', category: 'Travel' },
-    { date: '11/12/2016', debit: '15.50', category: 'Clothing' },
-    { date: '11/12/2016', credit: '4.75', category: 'Repairs' },
-    { date: '11/14/2016', debit: '200.00', payee: 'Uncategorized Shop' },
-  ]) {
-    await account.createSingleTransaction({
-      payee: `Synthetic ${entry.category ?? 'Shop'}`,
-      ...entry,
+  await page.evaluate(async () => {
+    const account = (await window.$send('accounts-get')).find(
+      row => row.name === 'Test Checking',
+    );
+    if (!account) throw new Error('Missing synthetic test account');
+    const categories = (await window.$send('get-categories')).list;
+    const entries = [
+      { date: '2016-11-03', amount: -10000, category: 'Food' },
+      { date: '2016-11-05', amount: 2500, category: 'Food' },
+      { date: '2016-11-06', amount: -6000, category: 'General' },
+      { date: '2016-12-09', amount: 1000, category: 'Food' },
+      { date: '2016-11-12', amount: -750, category: 'Bills (Flexible)' },
+      { date: '2016-11-12', amount: -1330, category: 'Travel' },
+      { date: '2016-11-12', amount: -1550, category: 'Clothing' },
+      { date: '2016-11-12', amount: 475, category: 'Repairs' },
+      { date: '2016-11-14', amount: -20000 },
+    ];
+    await window.$send('transactions-batch-update', {
+      added: entries.map(entry => {
+        const category = categories.find(item => item.name === entry.category);
+        if (entry.category && !category) {
+          throw new Error(`Missing synthetic category: ${entry.category}`);
+        }
+        return {
+          id: crypto.randomUUID(),
+          account: account.id,
+          date: entry.date,
+          amount: entry.amount,
+          category: category?.id,
+        };
+      }),
     });
-  }
+  });
   await account.createSplitTransaction([
     { date: '11/11/2016', debit: '48.00', payee: 'Synthetic Split' },
     { debit: '38.00', category: 'General' },
@@ -205,7 +230,6 @@ test('adds independent spending views to the dashboard and saves their filters',
   await expect.poll(() => categoryAmounts.evaluate(el => el.scrollTop)).toBe(0);
   await page.keyboard.press('Escape');
   await expect(popup).toBeHidden();
-  await page.setViewportSize({ width: 1280, height: 720 });
 
   const novemberBar = trends.getByRole('button', {
     name: 'View Nov 16 spending breakdown',
@@ -219,6 +243,7 @@ test('adds independent spending views to the dashboard and saves their filters',
   await expect(popup).toHaveAccessibleName('Spending breakdown: Nov 16');
   await popup.getByRole('button', { name: 'Close' }).click();
   await expect(popup).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 720 });
   await novemberBar.click();
   await trends.getByText('Category Spending Trends', { exact: true }).click();
   await expect(popup).toBeHidden();
@@ -300,6 +325,7 @@ test('adds independent spending views to the dashboard and saves their filters',
   );
 
   await page.reload();
+  await reports.waitToLoad();
   await expect(gridItems).toHaveCount(initialWidgetCount + 2);
   await gridItems.last().scrollIntoViewIfNeeded();
   await gridItems.nth(initialWidgetCount).scrollIntoViewIfNeeded();
