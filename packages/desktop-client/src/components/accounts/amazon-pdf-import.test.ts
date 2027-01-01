@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MAX_AMAZON_PDF_OBSERVATIONS } from './amazon-pdf-batch';
 import { AmazonPdfExtractionError } from './amazon-pdf-extraction';
+import { AmazonPdfLayoutError } from './amazon-pdf-geometry';
 import { MAX_AMAZON_PDF_FILES, readAmazonPdfBatch } from './amazon-pdf-import';
 
 const { extract, parse } = vi.hoisted(() => ({
@@ -72,6 +73,23 @@ describe('readAmazonPdfBatch', () => {
       error: 'no-text',
     });
     expect(result.orders).toHaveLength(1);
+  });
+
+  it('reports an ambiguous header without exposing raw PDF text', async () => {
+    extract.mockResolvedValue([[]]);
+    parse.mockRejectedValue(
+      new AmazonPdfLayoutError('private content', 'ambiguous-header'),
+    );
+    const result = await readAmazonPdfBatch(
+      [file],
+      'USD',
+      new AbortController().signal,
+    );
+    expect(result.ready).toBe(false);
+    expect(result.files).toEqual([
+      { name: file.name, error: 'ambiguous-header' },
+    ]);
+    expect(JSON.stringify(result)).not.toContain('private content');
   });
 
   it('does not mark a batch ready when it has no available orders', async () => {

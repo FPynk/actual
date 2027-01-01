@@ -31,7 +31,21 @@ export type AmazonPdfOrderObservation = {
   | { status: 'invalid' | 'cancelled'; unsegmentedProductText?: never }
 );
 
-export class AmazonPdfLayoutError extends Error {}
+export class AmazonPdfLayoutError extends Error {
+  constructor(
+    message: string,
+    readonly code?: 'ambiguous-header',
+  ) {
+    super(message);
+  }
+}
+
+function ambiguousHeader() {
+  return new AmazonPdfLayoutError(
+    'An Amazon order header cannot be identified.',
+    'ambiguous-header',
+  );
+}
 
 const MAX_AMAZON_PDF_ITEMS_PER_SHEET = 4_000;
 const PAGE_SEAM_BOTTOM_Y = 60;
@@ -40,10 +54,9 @@ const US_PRINT_PAGE_TOP_Y = 792;
 const orderIdPattern = /^\d{3}-\d{7}-\d{7}$/;
 const orderIdEvidence = /\b\d{3}-\d{7}-\d{7}\b/;
 const orderIdPrefixPattern = /^\d{1,3}(?:-\d{0,7}(?:-\d{0,6})?)?$/;
-const rightHeaderIdPrefix = /^\d{3}-(?:\d{4,7}|\d{7}-\d{0,6})$/;
-const orderIdLabel = /^order\s*#\s*/i;
-const placedLabel = /^order placed$/i;
-const totalLabel = /^total$/i;
+const rightHeaderIdPrefix = /^\d{3}-(?:\d{0,7}|\d{7}-\d{0,6})$/;
+const orderIdLabel = 'order#';
+const orderPlacedLabel = 'orderplaced';
 const compactPurchaseControl = 'buyitagain';
 const cancelledLabels = ['cancelled', 'canceled'];
 const months = [
@@ -69,6 +82,12 @@ type Header = {
   scale: number;
   date: string | null;
   total: string | null;
+};
+
+type HeaderToken = {
+  start: AmazonPdfTextItem;
+  runs: AmazonPdfTextItem[];
+  text: string;
 };
 
 type OpenOrder = {
@@ -102,13 +121,15 @@ function parseOrderTotal(value: string) {
   return `${match[1].replaceAll(',', '').replace(/^0+(?=\d)/, '')}.${match[2]}`;
 }
 
-function findValueBelowLabel(
-  items: readonly AmazonPdfTextItem[],
+function readHeaderValue(
+  items: readonly NormalizedTextItem[],
   label: AmazonPdfTextItem,
   scale: number,
   lowerBound: number,
+  right: number,
+  parse: (text: string) => string | null,
 ) {
-  const values = items.filter(item => {
+  const starts = items.filter(item => {
     const gap = label.y - item.y;
     return (
       item.y > lowerBound &&
@@ -117,27 +138,69 @@ function findValueBelowLabel(
       Math.abs(item.x - label.x) <= 4 * scale
     );
   });
-  if (values.length !== 1) return null;
-  return values[0];
+  starts.sort((first, second) => first.x - second.x);
+  const start = starts[0];
+  if (!start) return null;
+  const whole = parse(start.text);
+  if (whole) {
+    return starts.length === 1
+      ? { value: whole, runs: [start], start, end: start }
+      : null;
+  }
+
+  let text = start.text;
+  let end = start;
+  const runs = [start];
+  for (const next of adjacentLineRuns(start, items, scale, right)) {
+    const gap = textRunGap(end, next, scale);
+    if (gap === null) break;
+    const wordBoundary =
+      end.endsWithSpace || next.startsWithSpace || gap > 0.5 * scale;
+    text += `${wordBoundary ? ' ' : ''}${next.text}`;
+    end = next;
+    runs.push(next);
+  }
+  if (runs.length === 1 && starts.length === 1) return null;
+  const value = parse(text);
+  if (
+    !value ||
+    items.some(
+      item =>
+        !runs.includes(item) &&
+        item.y > lowerBound &&
+        Math.abs(item.y - start.y) <= 2 * scale &&
+        item.x >= start.x - 4 * scale &&
+        item.x < right,
+    )
+  ) {
+    throw ambiguousHeader();
+  }
+  return { value, runs, start, end };
 }
 
 function findOrderTotal(
-  items: readonly AmazonPdfTextItem[],
+  items: readonly NormalizedTextItem[],
   label: AmazonPdfTextItem,
   scale: number,
   lowerBound: number,
   right: number,
 ) {
-  const value = findValueBelowLabel(items, label, scale, lowerBound);
-  if (!value) return null;
-  const total = parseOrderTotal(value.text);
+  const total = readHeaderValue(
+    items,
+    label,
+    scale,
+    lowerBound,
+    Math.min(right, label.x + 60 * scale),
+    parseOrderTotal,
+  );
   if (!total) return null;
+  const { start, end, runs } = total;
   const hasAmbiguousTotal = items.some(item => {
     if (
-      item === value ||
+      runs.includes(item) ||
       item.y <= lowerBound ||
       item.x >= right ||
-      Math.abs(item.y - value.y) > 2 * scale
+      Math.abs(item.y - start.y) > 2 * scale
     ) {
       return false;
     }
@@ -146,12 +209,13 @@ function findOrderTotal(
     }
     if (!/^(?:[-−–—+()]|[\d.,]+)$/u.test(item.text)) return false;
     const gap =
-      item.x < value.x
-        ? value.x - item.x - (item.width ?? 0)
-        : item.x - value.x - (value.width ?? 30 * scale);
+      item.x < start.x
+        ? start.x - item.x - (item.width ?? 0)
+        : item.x - end.x - (end.width ?? 30 * scale);
     return Math.abs(gap) <= 8 * scale;
   });
-  return hasAmbiguousTotal ? null : total;
+  if (hasAmbiguousTotal && runs.length > 1) throw ambiguousHeader();
+  return hasAmbiguousTotal ? null : total.value;
 }
 
 function hasUnclaimedHeaderValues(
@@ -247,71 +311,239 @@ function hasDamagedRightHeader(
   });
 }
 
-function findHeaders(
+function hasDamagedPlacedHeader(
   items: readonly AmazonPdfTextItem[],
+  claimedLabelRuns: ReadonlySet<AmazonPdfTextItem>,
+  headerColumns: readonly Header[],
+) {
+  return items.some(start => {
+    if (claimedLabelRuns.has(start)) return false;
+    let text = compactText(start.text);
+    if (!orderPlacedLabel.startsWith(text)) return false;
+    const column = headerColumns.find(
+      ({ left, scale }) => Math.abs(start.x - left) <= 4 * scale,
+    );
+    if (!column) return false;
+    if (text.startsWith('orderp')) return true;
+    for (const next of adjacentLineRuns(
+      start,
+      items,
+      column.scale,
+      start.x + 48 * column.scale,
+    )) {
+      if (claimedLabelRuns.has(next)) break;
+      text += compactText(next.text);
+      if (!orderPlacedLabel.startsWith(text)) break;
+      if (text.startsWith('orderp')) return true;
+    }
+    return false;
+  });
+}
+
+function headerRunsAreAdjacent(
+  previous: AmazonPdfTextItem,
+  next: AmazonPdfTextItem,
+  scale: number,
+) {
+  return previous.width
+    ? textRunGap(previous, next, scale) !== null
+    : next.x - previous.x <= 48 * scale;
+}
+
+function findHeaderTokens(
+  items: readonly AmazonPdfTextItem[],
+  label: string,
+): HeaderToken[] {
+  const canHaveId = label === orderIdLabel;
+  const matches = (text: string) =>
+    canHaveId ? text.startsWith(label) : text === label;
+
+  return items.flatMap(start => {
+    let text = compactText(start.text);
+    if (matches(text)) return [{ start, text, runs: [start] }];
+    if (!label.startsWith(text)) return [];
+
+    const scale = start.height / 5.2;
+    const runs = [start];
+    let previous = start;
+    for (const next of adjacentLineRuns(
+      start,
+      items,
+      scale,
+      start.x + 48 * scale,
+    )) {
+      if (!headerRunsAreAdjacent(previous, next, scale)) break;
+      text += compactText(next.text);
+      if (!matches(text) && !label.startsWith(text)) break;
+      runs.push(next);
+      if (matches(text)) {
+        if (
+          items.some(
+            item =>
+              !runs.includes(item) &&
+              item.x >= start.x &&
+              item.x <= next.x &&
+              Math.abs(item.y - start.y) <= 2 * scale,
+          )
+        ) {
+          throw ambiguousHeader();
+        }
+        return [{ start, text, runs }];
+      }
+      previous = next;
+    }
+    return [];
+  });
+}
+
+function readHeaderOrderId(
+  marker: HeaderToken,
+  items: readonly AmazonPdfTextItem[],
+  scale: number,
+  left = marker.start.x,
+) {
+  let id = marker.text.replace(/^(?:order)?#/, '');
+  const runs = [...marker.runs];
+  const { start } = marker;
+  const right = start.x + 100 * scale;
+  let previous = marker.runs.at(-1) ?? start;
+  if (!orderIdPattern.test(id)) {
+    for (const next of adjacentLineRuns(previous, items, scale, right)) {
+      if (
+        (!id && next.x - start.x > 40 * scale) ||
+        !headerRunsAreAdjacent(previous, next, scale)
+      ) {
+        break;
+      }
+      id += compactText(next.text);
+      runs.push(next);
+      if (orderIdPattern.test(id)) break;
+      if (!orderIdPrefixPattern.test(id)) return null;
+      previous = next;
+    }
+  }
+  if (
+    !orderIdPattern.test(id) ||
+    items.some(
+      item =>
+        !runs.includes(item) &&
+        item.x >= left &&
+        item.x < right &&
+        Math.abs(item.y - start.y) <= 2 * scale &&
+        /^#?[\d-]*$/.test(compactText(item.text)),
+    )
+  ) {
+    return null;
+  }
+  return { id, runs };
+}
+
+function findHeaders(
+  items: readonly NormalizedTextItem[],
   previousHeader?: Header,
 ) {
-  const markers = items.filter(item => orderIdLabel.test(item.text));
-  const labels = items.filter(item => placedLabel.test(item.text));
-  const standaloneIds = items.filter(item => orderIdPattern.test(item.text));
-  const matchedLabels = new Set<AmazonPdfTextItem>();
+  const labels = findHeaderTokens(items, orderPlacedLabel);
+  const totals = findHeaderTokens(items, 'total');
+  const marked = findHeaderTokens(items, orderIdLabel).map(marker => {
+    const scale = marker.start.height / 5.2;
+    return {
+      marker,
+      scale,
+      bare: false,
+      orderId: readHeaderOrderId(marker, items, scale),
+    };
+  });
+  const bare = labels.flatMap(({ start: label }) => {
+    const scale = label.height / 5.2;
+    if (
+      marked.some(
+        ({ marker }) => Math.abs(marker.start.y - label.y) <= 2 * scale,
+      )
+    ) {
+      return [];
+    }
+    const left = label.x + 270 * scale;
+    return items.flatMap(start => {
+      const text = compactText(start.text);
+      const id = text.replace(/^#/, '');
+      if (
+        Math.abs(start.y - label.y) > 2 * scale ||
+        start.x < left ||
+        start.x > label.x + 345 * scale ||
+        !(
+          text === '#' ||
+          orderIdPattern.test(id) ||
+          orderIdPrefixPattern.test(id)
+        )
+      ) {
+        return [];
+      }
+      const marker = { start, text, runs: [start] };
+      const orderId = readHeaderOrderId(marker, items, scale, left);
+      return orderId ? [{ marker, scale, bare: true, orderId }] : [];
+    });
+  });
+  const markers = [...marked, ...bare].sort(
+    (first, second) => second.marker.start.y - first.marker.start.y,
+  );
+  const matchedLabels = new Set<HeaderToken>();
   const claimedIdRuns = new Set<AmazonPdfTextItem>();
+  const claimedLabelRuns = new Set<AmazonPdfTextItem>();
   const headers: Header[] = [];
 
-  for (const [index, marker] of markers.entries()) {
-    const scale = marker.height / 5.2;
-    const nextMarker = markers[index + 1];
+  for (const [index, { marker, scale, bare, orderId }] of markers.entries()) {
+    const { x: right, y } = marker.start;
+    const nextMarker = markers[index + 1]?.marker.start;
     const lowerBound = nextMarker ? nextMarker.y + 2 * scale : -Infinity;
     const sameRow = (item: AmazonPdfTextItem) =>
-      Math.abs(item.y - marker.y) <= 2 * scale;
-    const placed = labels.filter(label => sameRow(label) && label.x < marker.x);
-    let id = marker.text.replace(orderIdLabel, '');
-    if (!id) {
-      const adjacentIds = standaloneIds.filter(
-        item =>
-          sameRow(item) && item.x > marker.x && item.x - marker.x <= 40 * scale,
-      );
-      if (adjacentIds.length === 1 && !claimedIdRuns.has(adjacentIds[0])) {
-        id = adjacentIds[0].text;
-        claimedIdRuns.add(adjacentIds[0]);
-      }
-    }
+      Math.abs(item.y - y) <= 2 * scale;
+    const placed = labels.filter(
+      label => sameRow(label.start) && label.start.x < right,
+    );
     if (
-      !orderIdPattern.test(id) ||
+      !orderId ||
       placed.length !== 1 ||
-      matchedLabels.has(placed[0])
+      matchedLabels.has(placed[0]) ||
+      orderId.runs.some(run => claimedIdRuns.has(run))
     ) {
-      throw new AmazonPdfLayoutError(
-        'An Amazon order header cannot be identified.',
-      );
+      throw ambiguousHeader();
     }
     const label = placed[0];
     matchedLabels.add(label);
-    claimedIdRuns.add(marker);
-    const totals = items.filter(
-      item =>
-        sameRow(item) &&
-        item.x > label.x &&
-        item.x < marker.x &&
-        totalLabel.test(item.text),
+    for (const run of label.runs) claimedLabelRuns.add(run);
+    for (const run of orderId.runs) claimedIdRuns.add(run);
+    const totalLabels = totals.filter(
+      ({ start }) =>
+        sameRow(start) && start.x > label.start.x && start.x < right,
     );
+    const date =
+      readHeaderValue(
+        items,
+        label.start,
+        scale,
+        lowerBound,
+        Math.min(totalLabels[0]?.start.x ?? right, label.start.x + 66 * scale),
+        parseOrderDate,
+      )?.value ?? null;
+    const total =
+      totalLabels.length === 1
+        ? findOrderTotal(items, totalLabels[0].start, scale, lowerBound, right)
+        : null;
+    if (bare && (!date || !total)) throw ambiguousHeader();
     headers.push({
-      orderId: id,
-      y: marker.y,
-      left: label.x,
-      right: marker.x,
+      orderId: orderId.id,
+      y,
+      left: label.start.x,
+      right,
       scale,
-      date: parseOrderDate(
-        findValueBelowLabel(items, label, scale, lowerBound)?.text ?? '',
-      ),
-      total:
-        totals.length === 1
-          ? findOrderTotal(items, totals[0], scale, lowerBound, marker.x)
-          : null,
+      date,
+      total,
     });
   }
-  const hasSplitLabel = items.some(
+  const hasUnclaimedSplitLabel = items.some(
     item =>
+      !claimedIdRuns.has(item) &&
+      !claimedLabelRuns.has(item) &&
       /^order$/i.test(item.text) &&
       items.some(
         next =>
@@ -321,23 +553,19 @@ function findHeaders(
           /^(?:placed$|#)/i.test(next.text),
       ),
   );
+  const headerColumns = previousHeader ? [previousHeader, ...headers] : headers;
   if (
     matchedLabels.size !== labels.length ||
     items.some(
       item => orderIdEvidence.test(item.text) && !claimedIdRuns.has(item),
     ) ||
     hasUnclaimedSplitOrderId(items, claimedIdRuns) ||
-    hasDamagedRightHeader(
-      items,
-      claimedIdRuns,
-      previousHeader ? [previousHeader, ...headers] : headers,
-    ) ||
-    hasSplitLabel ||
+    hasDamagedRightHeader(items, claimedIdRuns, headerColumns) ||
+    hasDamagedPlacedHeader(items, claimedLabelRuns, headerColumns) ||
+    hasUnclaimedSplitLabel ||
     hasUnclaimedHeaderValues(items, headers)
   ) {
-    throw new AmazonPdfLayoutError(
-      'An Amazon order header cannot be identified.',
-    );
+    throw ambiguousHeader();
   }
   return headers.sort((first, second) => second.y - first.y);
 }

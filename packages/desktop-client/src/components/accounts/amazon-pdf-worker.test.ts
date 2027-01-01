@@ -57,4 +57,29 @@ describe('parseAmazonPdfPagesInWorker', () => {
     ).rejects.toBeInstanceOf(AmazonPdfLayoutError);
     expect(terminate).toHaveBeenCalledOnce();
   });
+
+  it('propagates only the fixed ambiguous-header diagnostic', async () => {
+    const terminate = vi.fn();
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      terminate = terminate;
+      postMessage() {
+        this.onmessage?.({
+          data: {
+            ok: false,
+            code: 'ambiguous-header',
+            message: 'private content',
+          },
+        } as MessageEvent);
+      }
+    }
+    vi.stubGlobal('Worker', FakeWorker);
+    await expect(
+      parseAmazonPdfPagesInWorker([[]], new AbortController().signal),
+    ).rejects.toMatchObject({
+      code: 'ambiguous-header',
+      message: 'An Amazon order header is incomplete or ambiguous.',
+    });
+    expect(terminate).toHaveBeenCalledOnce();
+  });
 });

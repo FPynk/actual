@@ -150,8 +150,8 @@ describe('Amazon order-history geometry', () => {
     ).toThrow(AmazonPdfLayoutError);
   });
 
-  it('rejects split header runs instead of assigning their products to the preceding order', () => {
-    expect(() =>
+  it('recovers a header from split labels and an exact split ID instead of using the previous order', () => {
+    expect(
       parseAmazonPdfPages([
         [
           ...header(600, '0000001'),
@@ -159,15 +159,152 @@ describe('Amazon order-history geometry', () => {
           text('Order', 115, 500, 5),
           text('placed', 131, 500, 5),
           text('February 28, 2000', 115, 492),
-          text('Total', 181, 500, 5),
+          text('To', 181, 500, 5),
+          text('tal', 190, 500, 5),
           text('$24.00', 181, 492),
           text('Order', 418, 500, 5),
           text('#', 435, 500, 5),
-          text('000-0000000-0000002', 440, 500, 5),
+          text('000-0000000-', 440, 500, 5),
+          text('0000002', 483, 500, 5),
           ...product('Kettle', 185, 450),
         ],
       ]),
-    ).toThrow(AmazonPdfLayoutError);
+    ).toMatchObject([
+      { orderId: '000-0000000-0000001', products: ['Mug'], status: 'valid' },
+      {
+        orderId: '000-0000000-0000002',
+        date: '2000-02-28',
+        total: '24.00',
+        products: ['Kettle'],
+        status: 'valid',
+      },
+    ]);
+  });
+
+  it.each(
+    [
+      [
+        { ...text('000-0000000-', 418, 776, 5), width: 43 },
+        text('0000002', 462, 776, 5),
+      ],
+      [
+        { ...text('000', 418, 776, 5), width: 11 },
+        text('-0000000-0000002', 430, 776, 5),
+      ],
+      [
+        { ...text('#', 418, 776, 5), width: 4 },
+        { ...text('000-0000000-', 423, 776, 5), width: 43 },
+        text('0000002', 467, 776, 5),
+      ],
+    ].map(idRuns => ({ idRuns })),
+  )(
+    'recovers a bare or partial-marker ID only with a corroborating placed label, date and total',
+    ({ idRuns }) => {
+      expect(
+        parseAmazonPdfPages([
+          [...header(120, '0000001'), ...product('Mug', 185, 70)],
+          [
+            text('Ord', 115, 776, 5),
+            text('er placed', 126, 776, 5),
+            text('February 28, 2000', 115, 768),
+            text('Total', 181, 776, 5),
+            text('$24.00', 181, 768),
+            ...idRuns,
+            ...product('Kettle', 185, 750),
+          ],
+        ]),
+      ).toMatchObject([
+        { orderId: '000-0000000-0000001', products: ['Mug'], status: 'valid' },
+        {
+          orderId: '000-0000000-0000002',
+          date: '2000-02-28',
+          total: '24.00',
+          products: ['Kettle'],
+          status: 'valid',
+        },
+      ]);
+    },
+  );
+
+  it('recovers contiguous date and amount runs using only their extracted text', () => {
+    expect(
+      parseAmazonPdfPages([
+        [
+          text('Order placed', 115, 600, 5),
+          { ...text('February ', 115, 592), width: 25 },
+          text('29, 2000', 140, 592),
+          text('Total', 181, 600, 5),
+          { ...text('$', 181, 592), width: 3 },
+          { ...text('11.', 184, 592), width: 9 },
+          text('00', 193, 592),
+          text('Order # 000-0000000-0000001', 418, 600, 5),
+          ...product('Mug', 185, 550),
+        ],
+      ]),
+    ).toMatchObject([
+      {
+        orderId: '000-0000000-0000001',
+        date: '2000-02-29',
+        total: '11.00',
+        status: 'valid',
+        products: ['Mug'],
+      },
+    ]);
+  });
+
+  it('does not guess a missing decimal digit from split total runs', () => {
+    expect(() =>
+      parseAmazonPdfPages([
+        [
+          ...header(600, '0000001', { total: '$11.' }).map(item =>
+            item.text === '$11.' ? { ...item, width: 11 } : item,
+          ),
+          text('0', 192, 592),
+          ...product('Mug', 185, 550),
+        ],
+      ]),
+    ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+  });
+
+  it('rejects a split date with competing runs at the same position', () => {
+    expect(() =>
+      parseAmazonPdfPages([
+        [
+          ...header(600, '0000001').filter(
+            item => item.text !== 'February 29, 2000',
+          ),
+          { ...text('February ', 115, 592), width: 25 },
+          text('29, 2000', 140, 592),
+          text('28, 2000', 140, 592),
+          ...product('Mug', 185, 550),
+        ],
+      ]),
+    ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+  });
+
+  it.each([
+    { label: 'a bare ID without a total', competing: [], total: '' },
+    {
+      label: 'two overlapping ID endings',
+      competing: [text('0000003', 462, 776, 5)],
+      total: '$24.00',
+    },
+  ])('rejects ambiguous header evidence: $label', ({ competing, total }) => {
+    expect(() =>
+      parseAmazonPdfPages([
+        [...header(120, '0000001'), ...product('Mug', 185, 70)],
+        [
+          text('Order placed', 115, 776, 5),
+          text('February 28, 2000', 115, 768),
+          text('Total', 181, 776, 5),
+          text(total, 181, 768),
+          { ...text('000-0000000-', 418, 776, 5), width: 43 },
+          text('0000002', 462, 776, 5),
+          ...competing,
+          ...product('Kettle', 185, 750),
+        ],
+      ]),
+    ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
   });
 
   it.each([
@@ -191,12 +328,20 @@ describe('Amazon order-history geometry', () => {
 
   it.each([
     {
+      label: 'a fragmented placed label',
+      damagedMarker: [text('Ord', 115, 776, 5), text('er pla', 126, 776, 5)],
+    },
+    {
       label: 'an ID prefix',
       damagedMarker: [{ ...text('000-0000000-', 418, 776), width: 43 }],
     },
     {
       label: 'an ID prefix with missing digits and separator',
       damagedMarker: [text('000-00000', 418, 776)],
+    },
+    {
+      label: 'the first three ID digits and separator',
+      damagedMarker: [text('000-', 418, 776)],
     },
     {
       label: 'a hash and an ID prefix',
@@ -270,14 +415,14 @@ describe('Amazon order-history geometry', () => {
           text('Order', 418, 500, 5),
           text('#', 435, 500, 5),
           text('000-0000000-', 440, 500, 5),
-          text('0000002', 473, 500, 5),
+          text('000002', 473, 500, 5),
           ...product('Kettle', 185, 450),
         ],
       ]),
     ).toThrow(AmazonPdfLayoutError);
   });
 
-  it('accepts a supported continuation-only sheet and an order ID in its own run', () => {
+  it('assumes same-order continuation when the next sheet has no header evidence', () => {
     const [order] = parseAmazonPdfPages([
       [
         ...header(600, '0000001').slice(0, -1),
@@ -530,7 +675,7 @@ describe('Amazon order-history geometry', () => {
         text('Ord', 115, 500, 5),
         text('er placed', 126, 500, 5),
         text('Ord', 418, 500, 5),
-        text('er # 000-0000000-0000002', 430, 500, 5),
+        text('er # 000-0000000-000002', 430, 500, 5),
       ],
     },
   ])(

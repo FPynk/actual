@@ -1,4 +1,7 @@
-import { parseAmazonPdfPages } from './amazon-pdf-geometry';
+import {
+  AmazonPdfLayoutError,
+  parseAmazonPdfPages,
+} from './amazon-pdf-geometry';
 import type { AmazonPdfTextItem } from './amazon-pdf-geometry';
 
 self.onmessage = (event: MessageEvent<AmazonPdfTextItem[][]>) => {
@@ -7,7 +10,13 @@ self.onmessage = (event: MessageEvent<AmazonPdfTextItem[][]>) => {
       ok: true,
       observations: parseAmazonPdfPages(event.data),
     });
-  } catch {
-    self.postMessage({ ok: false });
+  } catch (error) {
+    self.postMessage({
+      ok: false,
+      ...(error instanceof AmazonPdfLayoutError &&
+      error.code === 'ambiguous-header'
+        ? { code: 'ambiguous-header' }
+        : {}),
+    });
   }
 };

@@ -134,6 +134,38 @@ it('keeps separate adjacent products as order text without using the page number
   ]);
 });
 
+it('recovers a fragmented header in extracted PDF text without changing either neighboring order', async () => {
+  const [firstPage, secondPage] = await extractSyntheticOrderHistory();
+  const marker = secondPage.find(
+    item => item.text.trim() === 'Order # 000-0000000-0000005',
+  );
+  if (!marker) throw new Error('Expected the synthetic reference header');
+  const fragmentedPage = secondPage.flatMap(item => {
+    if (item === marker) {
+      return [
+        { ...item, text: 'Ord', width: 10 },
+        { ...item, text: 'er # ', x: item.x + 10, width: 13 },
+        { ...item, text: '000-0000000-', x: item.x + 23, width: 42 },
+        { ...item, text: '0000005', x: item.x + 65, width: 18 },
+      ];
+    }
+    if (
+      Math.abs(item.y - marker.y) < 1 &&
+      item.text.trim() === 'Order placed'
+    ) {
+      return [
+        { ...item, text: 'Or', width: 6 },
+        { ...item, text: 'der placed', x: item.x + 6, width: 23 },
+      ];
+    }
+    return [item];
+  });
+  expect(fragmentedPage).toHaveLength(secondPage.length + 4);
+  expect(parseAmazonPdfPages([firstPage, fragmentedPage])).toEqual(
+    parseAmazonPdfPages([firstPage, secondPage]),
+  );
+});
+
 it('extracts synthetic multi-page orders and excludes incomplete and cancelled records', async () => {
   const pages = await extractSyntheticOrderHistory();
   const observations = parseAmazonPdfPages(pages);

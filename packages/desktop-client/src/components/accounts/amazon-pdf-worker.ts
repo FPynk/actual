@@ -42,6 +42,13 @@ export function parseAmazonPdfPagesInWorker(
     worker.onmessage = event => {
       if (event.data?.ok === true && Array.isArray(event.data.observations)) {
         finish(undefined, event.data.observations);
+      } else if (event.data?.code === 'ambiguous-header') {
+        finish(
+          new AmazonPdfLayoutError(
+            'An Amazon order header is incomplete or ambiguous.',
+            'ambiguous-header',
+          ),
+        );
       } else {
         finish(new AmazonPdfLayoutError('PDF layout unavailable'));
       }

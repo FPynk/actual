@@ -59,7 +59,7 @@ export async function readAmazonPdfBatch(
           error instanceof AmazonPdfExtractionError
             ? error.code
             : error instanceof AmazonPdfLayoutError
-              ? 'unsupported-layout'
+              ? (error.code ?? 'unsupported-layout')
               : 'unreadable',
       });
     }
