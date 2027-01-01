@@ -45,11 +45,13 @@ it('preserves split PDF product text under its original order without assigning 
         orderId: '000-0000000-0000004',
         status: 'valid',
         products: [],
-        unsegmentedProductText: {
-          productIndex: 0,
-          before: 'Item 04 Variant',
-          after: 'continuation Variant',
-        },
+        unsegmentedProductText: [
+          {
+            productIndex: 0,
+            before: 'Item 04 Variant',
+            after: 'continuation Variant',
+          },
+        ],
       }),
       expect.objectContaining({
         orderId: '000-0000000-0000003',
@@ -69,11 +71,13 @@ it('preserves split PDF product text under its original order without assigning 
     total: '14.00',
     currency: 'USD',
     products: [],
-    unsegmentedProductText: {
-      productIndex: 0,
-      before: 'Item 04 Variant',
-      after: 'continuation Variant',
-    },
+    unsegmentedProductText: [
+      {
+        productIndex: 0,
+        before: 'Item 04 Variant',
+        after: 'continuation Variant',
+      },
+    ],
   });
   expect(
     parseAmazonPdfPages([pages[0]]).find(
@@ -125,13 +129,57 @@ it('keeps separate adjacent products as order text without using the page number
       total: '14.00',
       currency: 'USD',
       products: [],
-      unsegmentedProductText: {
-        productIndex: 0,
-        before: 'Glass water pitcher',
-        after: 'Cotton tea towel',
-      },
+      unsegmentedProductText: [
+        {
+          productIndex: 0,
+          before: 'Glass water pitcher',
+          after: 'Cotton tea towel',
+        },
+      ],
     },
   ]);
+});
+
+it('keeps two independent seams from extracted PDF text in order through reconciliation', async () => {
+  const [firstPage, secondPage] = await extractSyntheticOrderHistory(
+    'synthetic-amazon-wrapped-title.pdf',
+  );
+  const topFragment = secondPage.filter(item => item.y > 700);
+  const secondBottomFragment = firstPage
+    .filter(item => Math.abs(item.x - 185) < 1 && item.y < 60)
+    .map(item => ({
+      ...item,
+      text: item.text.trim() === 'Item 04' ? 'Synthetic pencil' : 'Graphite',
+    }));
+  const thirdPage = topFragment.map(item => ({
+    ...item,
+    text: item.text.trim() === 'continuation' ? 'Hard graphite' : item.text,
+  }));
+  const observations = parseAmazonPdfPages([
+    firstPage,
+    [...topFragment, ...secondBottomFragment],
+    thirdPage,
+  ]);
+  const orderId = '000-0000000-0000004';
+  const orders = reconcileAmazonPdfOrders(observations, 'USD').orders;
+  expect(orders.find(order => order.orderId === orderId)).toMatchObject({
+    orderId,
+    date: '2000-02-26',
+    total: '14.00',
+    products: [],
+    unsegmentedProductText: [
+      {
+        productIndex: 0,
+        before: 'Item 04 Variant',
+        after: 'continuation Variant',
+      },
+      {
+        productIndex: 0,
+        before: 'Synthetic pencil Graphite',
+        after: 'Hard graphite Variant',
+      },
+    ],
+  });
 });
 
 it('recovers a fragmented header in extracted PDF text without changing either neighboring order', async () => {

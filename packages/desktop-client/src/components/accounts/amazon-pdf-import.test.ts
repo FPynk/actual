@@ -26,11 +26,10 @@ const file = { name: 'synthetic.pdf' } as File;
 const unsegmented = {
   ...order,
   products: [],
-  unsegmentedProductText: {
-    productIndex: 0,
-    before: 'Synthetic headphones',
-    after: 'Blue edition',
-  },
+  unsegmentedProductText: [
+    { productIndex: 0, before: 'Synthetic headphones', after: 'Blue edition' },
+    { productIndex: 0, before: 'Synthetic notebook', after: 'Large edition' },
+  ],
 };
 
 describe('readAmazonPdfBatch', () => {

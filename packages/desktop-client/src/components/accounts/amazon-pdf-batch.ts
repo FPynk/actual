@@ -16,7 +16,11 @@ function signature(item: AmazonPdfOrderObservation) {
     item.date,
     item.total,
     item.products,
-    text ? [text.productIndex, text.before, text.after] : null,
+    text?.map(({ productIndex, before, after }) => [
+      productIndex,
+      before,
+      after,
+    ]) ?? null,
   ]);
 }
 
@@ -35,13 +39,18 @@ function hasValidProductText({
 }: ValidAmazonPdfOrder) {
   if (products.some(product => !product.trim())) return false;
   if (!unsegmentedProductText) return products.length > 0;
-  const { productIndex, before, after } = unsegmentedProductText;
   return (
-    Number.isSafeInteger(productIndex) &&
-    productIndex >= 0 &&
-    productIndex <= products.length &&
-    before.trim().length > 0 &&
-    after.trim().length > 0
+    unsegmentedProductText.length > 0 &&
+    unsegmentedProductText.every(
+      ({ productIndex, before, after }, index) =>
+        Number.isSafeInteger(productIndex) &&
+        productIndex >= 0 &&
+        productIndex <= products.length &&
+        (index === 0 ||
+          productIndex >= unsegmentedProductText[index - 1].productIndex) &&
+        before.trim().length > 0 &&
+        after.trim().length > 0,
+    )
   );
 }
 

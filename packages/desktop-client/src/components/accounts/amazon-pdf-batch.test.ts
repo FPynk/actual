@@ -10,14 +10,20 @@ const purchase = {
   status: 'valid' as const,
 };
 
+const firstPair = {
+  before: 'Wireless headphones',
+  after: 'Blue edition',
+  productIndex: 1,
+};
+const secondPair = {
+  before: 'Synthetic pencil',
+  after: 'Hard graphite',
+  productIndex: 2,
+};
 const withUnsegmentedText = {
   ...purchase,
   products: ['Mug', 'Notebook'],
-  unsegmentedProductText: {
-    before: 'Wireless headphones',
-    after: 'Blue edition',
-    productIndex: 1,
-  },
+  unsegmentedProductText: [firstPair, secondPair],
 };
 
 describe('reconcileAmazonPdfOrders', () => {
@@ -67,10 +73,10 @@ describe('reconcileAmazonPdfOrders', () => {
     const observation = {
       ...withUnsegmentedText,
       products: [],
-      unsegmentedProductText: {
-        ...withUnsegmentedText.unsegmentedProductText,
-        productIndex: 0,
-      },
+      unsegmentedProductText: [
+        { ...firstPair, productIndex: 0 },
+        { ...secondPair, productIndex: 0 },
+      ],
     };
     const result = reconcileAmazonPdfOrders([observation], 'USD');
     expect(result.orders).toEqual([{ ...observation, currency: 'USD' }]);
@@ -89,30 +95,47 @@ describe('reconcileAmazonPdfOrders', () => {
     expect(result.skippedCount).toBe(0);
   });
 
+  it('does not deduplicate differently ordered pairs at the same position', () => {
+    const adjacent = { ...secondPair, productIndex: firstPair.productIndex };
+    const result = reconcileAmazonPdfOrders(
+      [
+        {
+          ...withUnsegmentedText,
+          unsegmentedProductText: [firstPair, adjacent],
+        },
+        {
+          ...withUnsegmentedText,
+          unsegmentedProductText: [adjacent, firstPair],
+        },
+      ],
+      'USD',
+    );
+    expect(result.orders).toEqual([]);
+    expect(result.conflictingOrderIds).toEqual([purchase.orderId]);
+  });
+
   it.each([
     { ...purchase, status: 'cancelled' as const },
     { ...withUnsegmentedText, unsegmentedProductText: undefined },
     {
       ...withUnsegmentedText,
-      unsegmentedProductText: {
-        ...withUnsegmentedText.unsegmentedProductText,
-        before: 'Another title',
-      },
+      unsegmentedProductText: [
+        { ...firstPair, before: 'Another title' },
+        secondPair,
+      ],
     },
     {
       ...withUnsegmentedText,
-      unsegmentedProductText: {
-        ...withUnsegmentedText.unsegmentedProductText,
-        after: 'Another edition',
-      },
+      unsegmentedProductText: [
+        firstPair,
+        { ...secondPair, after: 'Another edition' },
+      ],
     },
     {
       ...withUnsegmentedText,
-      unsegmentedProductText: {
-        ...withUnsegmentedText.unsegmentedProductText,
-        productIndex: 0,
-      },
+      unsegmentedProductText: [{ ...firstPair, productIndex: 0 }, secondPair],
     },
+    { ...withUnsegmentedText, unsegmentedProductText: [firstPair] },
   ])('quarantines discrepancies involving unsegmented text', other => {
     for (const observations of [
       [withUnsegmentedText, other],
@@ -132,24 +155,11 @@ describe('reconcileAmazonPdfOrders', () => {
     { total: '-11.00' },
     { total: '90071992547409.92' },
     { products: [''] },
-    {
-      unsegmentedProductText: {
-        ...withUnsegmentedText.unsegmentedProductText,
-        productIndex: 3,
-      },
-    },
-    {
-      unsegmentedProductText: {
-        ...withUnsegmentedText.unsegmentedProductText,
-        before: '',
-      },
-    },
-    {
-      unsegmentedProductText: {
-        ...withUnsegmentedText.unsegmentedProductText,
-        after: '   ',
-      },
-    },
+    { unsegmentedProductText: [] },
+    { unsegmentedProductText: [secondPair, firstPair] },
+    { unsegmentedProductText: [firstPair, { ...secondPair, productIndex: 3 }] },
+    { unsegmentedProductText: [{ ...firstPair, before: '' }, secondPair] },
+    { unsegmentedProductText: [firstPair, { ...secondPair, after: '   ' }] },
   ])('excludes unsegmented observations with invalid fields (%j)', fields => {
     const result = reconcileAmazonPdfOrders(
       [{ ...withUnsegmentedText, ...fields }],

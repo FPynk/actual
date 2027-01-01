@@ -282,6 +282,23 @@ describe('Amazon order-history geometry', () => {
     ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
   });
 
+  it.each(['1', 'or April 1, 2001'])(
+    'rejects competing extracted date text after an apparently complete date (%s)',
+    extra => {
+      expect(() =>
+        parseAmazonPdfPages([
+          [
+            ...header(600, '0000001').map(item =>
+              item.text === 'February 29, 2000' ? { ...item, width: 46 } : item,
+            ),
+            { ...text(extra, 161, 592), width: 2 },
+            ...product('Mug', 185, 550),
+          ],
+        ]),
+      ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+    },
+  );
+
   it.each([
     { label: 'a bare ID without a total', competing: [], total: '' },
     {
@@ -385,6 +402,7 @@ describe('Amazon order-history geometry', () => {
         text('2024', 418, 776),
         text('Order details', 418, 765),
         text('000-0000000-', 521, 765),
+        text('0000002', 521, 750),
         ...product('000-0000000-', 185, 750),
       ],
     ]);
@@ -393,6 +411,43 @@ describe('Amazon order-history geometry', () => {
       orderId: '000-0000000-0000001',
       products: ['Mug', '000-0000000-'],
     });
+  });
+
+  it.each(['Order', '#', '000-00000000000002', '00000000000000002'])(
+    'does not assign a later product to the open order when right-header evidence %s survives',
+    fragment => {
+      expect(() =>
+        parseAmazonPdfPages([
+          [...header(600, '0000001'), ...product('Mug', 185, 550)],
+          [text(fragment, 418, 767, 5), ...product('Kettle', 185, 720)],
+        ]),
+      ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+    },
+  );
+
+  it('does not continue the prior order when only an ID suffix survives in the header lane', () => {
+    expect(() =>
+      parseAmazonPdfPages([
+        [...header(600, '0000001'), ...product('Mug', 185, 550)],
+        [
+          { ...text('0000002', 465, 776, 5), width: 19.46 },
+          ...product('Kettle', 185, 750),
+        ],
+      ]),
+    ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+  });
+
+  it('rejects an explicit complete ID when a competing clipped ID appears earlier in the header lane', () => {
+    expect(() =>
+      parseAmazonPdfPages([
+        [
+          ...header(600, '0000002').slice(0, -1),
+          { ...text('000-00000', 418, 600, 5), width: 30 },
+          text('Order # 000-0000000-0000002', 478, 600, 5),
+          ...product('Mug', 185, 550),
+        ],
+      ]),
+    ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
   });
 
   it('rejects an unrelated sheet after a valid Amazon order', () => {
@@ -447,11 +502,13 @@ describe('Amazon order-history geometry', () => {
     expect(order).toMatchObject({
       products: [],
       status: 'valid',
-      unsegmentedProductText: {
-        productIndex: 0,
-        before: 'Wireless headphones',
-        after: 'Blue edition',
-      },
+      unsegmentedProductText: [
+        {
+          productIndex: 0,
+          before: 'Wireless headphones',
+          after: 'Blue edition',
+        },
+      ],
     });
   });
 
@@ -478,11 +535,13 @@ describe('Amazon order-history geometry', () => {
         ],
         product('Blue edition', 185, 750),
       ]);
-      expect(order.unsegmentedProductText).toEqual({
-        productIndex: 0,
-        before: expected,
-        after: 'Blue edition',
-      });
+      expect(order.unsegmentedProductText).toEqual([
+        {
+          productIndex: 0,
+          before: expected,
+          after: 'Blue edition',
+        },
+      ]);
     },
   );
 
@@ -496,7 +555,7 @@ describe('Amazon order-history geometry', () => {
     expect(order).toMatchObject({
       products: [],
       status: 'valid',
-      unsegmentedProductText: { before, after, productIndex: 0 },
+      unsegmentedProductText: [{ before, after, productIndex: 0 }],
     });
   });
 
@@ -519,11 +578,13 @@ describe('Amazon order-history geometry', () => {
         orderId: '000-0000000-0000001',
         products: [],
         status: 'valid',
-        unsegmentedProductText: {
-          productIndex: 0,
-          before: `Wireless headphones Blue edition${suffix}`,
-          after: 'Electric kettle',
-        },
+        unsegmentedProductText: [
+          {
+            productIndex: 0,
+            before: `Wireless headphones Blue edition${suffix}`,
+            after: 'Electric kettle',
+          },
+        ],
       });
     },
   );
@@ -547,11 +608,13 @@ describe('Amazon order-history geometry', () => {
       [...product('Blue edition', 185, 750), ...product('Kettle', 185, 680)],
     ]);
     expect(order.products).toEqual(['Mug', 'Notebook', 'Kettle']);
-    expect(order.unsegmentedProductText).toEqual({
-      productIndex: 2,
-      before: 'Wireless headphones',
-      after: 'Blue edition',
-    });
+    expect(order.unsegmentedProductText).toEqual([
+      {
+        productIndex: 2,
+        before: 'Wireless headphones',
+        after: 'Blue edition',
+      },
+    ]);
   });
 
   it.each([
@@ -632,14 +695,45 @@ describe('Amazon order-history geometry', () => {
     expect(order.unsegmentedProductText).toBeUndefined();
   });
 
-  it('does not preserve unsegmented text when there are two unsupported seams', () => {
+  it('preserves two page seams under the same order, around complete products', () => {
+    const [order] = parseAmazonPdfPages([
+      [
+        ...header(120, '0000001'),
+        ...product('Mug', 185, 90),
+        text('Headphones', 185, 42),
+      ],
+      [
+        ...product('Blue edition', 185, 750),
+        ...product('Kettle', 185, 680),
+        text('Notebook', 185, 42),
+      ],
+      [...product('Large edition', 185, 750), ...product('Pen', 185, 680)],
+    ]);
+    expect(order).toMatchObject({
+      orderId: '000-0000000-0000001',
+      status: 'valid',
+      products: ['Mug', 'Kettle', 'Pen'],
+      unsegmentedProductText: [
+        { productIndex: 1, before: 'Headphones', after: 'Blue edition' },
+        { productIndex: 2, before: 'Notebook', after: 'Large edition' },
+      ],
+    });
+  });
+
+  it('retains source order when two adjacent fragment pairs share the same insertion index', () => {
     const [order] = parseAmazonPdfPages([
       [...header(120, '0000001'), text('Headphones', 185, 42)],
       [...product('Blue edition', 185, 750), text('Notebook', 185, 42)],
       product('Large edition', 185, 750),
     ]);
-    expect(order.status).toBe('invalid');
-    expect(order.unsegmentedProductText).toBeUndefined();
+    expect(order).toMatchObject({
+      status: 'valid',
+      products: [],
+      unsegmentedProductText: [
+        { productIndex: 0, before: 'Headphones', after: 'Blue edition' },
+        { productIndex: 0, before: 'Notebook', after: 'Large edition' },
+      ],
+    });
   });
 
   it.each([
@@ -779,10 +873,22 @@ describe('Amazon order-history geometry', () => {
 
   it.each([
     { label: 'a detached minus sign', extra: text('-', 176, 592) },
+    {
+      label: 'a detached minus sign with a nine-point gap',
+      extra: { ...text('-', 170, 592), width: 2 },
+    },
+    { label: 'an adjacent credit suffix', extra: text('CR', 200, 592) },
+    { label: 'an adjacent debit suffix', extra: text('DR', 200, 592) },
     { label: 'a competing amount', extra: text('$12.00', 205, 592) },
   ])('rejects a positive total alongside $label', ({ extra }) => {
     const [order] = parseAmazonPdfPages([
-      [...header(600, '0000001'), extra, ...product('Mug', 185, 550)],
+      [
+        ...header(600, '0000001').map(item =>
+          item.text === '$11.00' ? { ...item, width: 18 } : item,
+        ),
+        extra,
+        ...product('Mug', 185, 550),
+      ],
     ]);
     expect(order).toMatchObject({
       orderId: '000-0000000-0000001',

@@ -26,7 +26,7 @@ export type AmazonPdfOrderObservation = {
 } & (
   | {
       status: 'valid';
-      unsegmentedProductText?: UnsegmentedAmazonPdfProductText;
+      unsegmentedProductText?: readonly UnsegmentedAmazonPdfProductText[];
     }
   | { status: 'invalid' | 'cancelled'; unsegmentedProductText?: never }
 );
@@ -96,7 +96,7 @@ type OpenOrder = {
   unresolvedProduct: boolean;
   products: string[];
   pageEndProductText?: { pageNumber: number; text: string; x: number };
-  unsegmentedProductText?: UnsegmentedAmazonPdfProductText;
+  unsegmentedProductText: UnsegmentedAmazonPdfProductText[];
 };
 
 function parseOrderDate(value: string) {
@@ -141,8 +141,28 @@ function readHeaderValue(
   starts.sort((first, second) => first.x - second.x);
   const start = starts[0];
   if (!start) return null;
+  const hasUnclaimedValueRuns = (
+    runs: readonly NormalizedTextItem[],
+    valueRight = right,
+  ) =>
+    items.some(
+      item =>
+        !runs.includes(item) &&
+        item.y > lowerBound &&
+        Math.abs(item.y - start.y) <= 2 * scale &&
+        item.x >= start.x - 4 * scale &&
+        item.x < valueRight,
+    );
   const whole = parse(start.text);
   if (whole) {
+    const dateEnd = start.x + (start.width ?? 48 * scale) + 8 * scale;
+    if (
+      parse === parseOrderDate &&
+      (starts.length !== 1 ||
+        hasUnclaimedValueRuns([start], Math.min(right, dateEnd)))
+    ) {
+      throw ambiguousHeader();
+    }
     return starts.length === 1
       ? { value: whole, runs: [start], start, end: start }
       : null;
@@ -162,17 +182,7 @@ function readHeaderValue(
   }
   if (runs.length === 1 && starts.length === 1) return null;
   const value = parse(text);
-  if (
-    !value ||
-    items.some(
-      item =>
-        !runs.includes(item) &&
-        item.y > lowerBound &&
-        Math.abs(item.y - start.y) <= 2 * scale &&
-        item.x >= start.x - 4 * scale &&
-        item.x < right,
-    )
-  ) {
+  if (!value || hasUnclaimedValueRuns(runs)) {
     throw ambiguousHeader();
   }
   return { value, runs, start, end };
@@ -207,12 +217,12 @@ function findOrderTotal(
     if (/^(?:[+\-−–—(]?\s*[$€£¥]\s*\d|\d+[.,]\d{2}$)/u.test(item.text)) {
       return true;
     }
-    if (!/^(?:[-−–—+()]|[\d.,]+)$/u.test(item.text)) return false;
+    if (!/^(?:[-−–—+()]|CR|DR|[\d.,]+)$/iu.test(item.text)) return false;
     const gap =
       item.x < start.x
         ? start.x - item.x - (item.width ?? 0)
         : item.x - end.x - (end.width ?? 30 * scale);
-    return Math.abs(gap) <= 8 * scale;
+    return Math.abs(gap) <= 10 * scale;
   });
   if (hasAmbiguousTotal && runs.length > 1) throw ambiguousHeader();
   return hasAmbiguousTotal ? null : total.value;
@@ -278,8 +288,16 @@ function hasDamagedRightHeader(
   headerColumns: readonly Header[],
 ) {
   const marker = 'order#';
-  const isHeaderEvidence = (text: string) =>
-    text.startsWith(marker) || rightHeaderIdPrefix.test(text.replace(/^#/, ''));
+  const isHeaderEvidence = (text: string) => {
+    const id = text.replace(/^#/, '');
+    return (
+      text === 'order' ||
+      text === '#' ||
+      text.startsWith(marker) ||
+      rightHeaderIdPrefix.test(id) ||
+      /^\d{16,18}$/.test(id.replaceAll('-', ''))
+    );
+  };
   const isPossibleFragment = (text: string) =>
     marker.startsWith(text) ||
     text === '#' ||
@@ -288,6 +306,13 @@ function hasDamagedRightHeader(
   return items.some(start => {
     if (claimedIdRuns.has(start)) return false;
     let text = compactText(start.text);
+    // A trailing ID group can survive extraction farther right than the marker.
+    if (/^\d{7}$/.test(text)) {
+      return headerColumns.some(
+        ({ right, scale }) =>
+          start.x >= right + 35 * scale && start.x <= right + 65 * scale,
+      );
+    }
     if (!isHeaderEvidence(text) && !isPossibleFragment(text)) return false;
     const column = headerColumns.find(
       ({ right, scale }) =>
@@ -430,7 +455,7 @@ function readHeaderOrderId(
         item.x >= left &&
         item.x < right &&
         Math.abs(item.y - start.y) <= 2 * scale &&
-        /^#?[\d-]*$/.test(compactText(item.text)),
+        /^(?:order|#?[\d-]*)$/.test(compactText(item.text)),
     )
   ) {
     return null;
@@ -444,15 +469,12 @@ function findHeaders(
 ) {
   const labels = findHeaderTokens(items, orderPlacedLabel);
   const totals = findHeaderTokens(items, 'total');
-  const marked = findHeaderTokens(items, orderIdLabel).map(marker => {
-    const scale = marker.start.height / 5.2;
-    return {
-      marker,
-      scale,
-      bare: false,
-      orderId: readHeaderOrderId(marker, items, scale),
-    };
-  });
+  const marked = findHeaderTokens(items, orderIdLabel).map(marker => ({
+    marker,
+    scale: marker.start.height / 5.2,
+    bare: false,
+    orderId: undefined,
+  }));
   const bare = labels.flatMap(({ start: label }) => {
     const scale = label.height / 5.2;
     if (
@@ -491,7 +513,10 @@ function findHeaders(
   const claimedLabelRuns = new Set<AmazonPdfTextItem>();
   const headers: Header[] = [];
 
-  for (const [index, { marker, scale, bare, orderId }] of markers.entries()) {
+  for (const [
+    index,
+    { marker, scale, bare, orderId: bareId },
+  ] of markers.entries()) {
     const { x: right, y } = marker.start;
     const nextMarker = markers[index + 1]?.marker.start;
     const lowerBound = nextMarker ? nextMarker.y + 2 * scale : -Infinity;
@@ -500,15 +525,21 @@ function findHeaders(
     const placed = labels.filter(
       label => sameRow(label.start) && label.start.x < right,
     );
-    if (
-      !orderId ||
-      placed.length !== 1 ||
-      matchedLabels.has(placed[0]) ||
-      orderId.runs.some(run => claimedIdRuns.has(run))
-    ) {
+    if (placed.length !== 1 || matchedLabels.has(placed[0])) {
       throw ambiguousHeader();
     }
     const label = placed[0];
+    const orderId =
+      bareId ??
+      readHeaderOrderId(
+        marker,
+        items,
+        scale,
+        Math.min(right, label.start.x + 270 * scale),
+      );
+    if (!orderId || orderId.runs.some(run => claimedIdRuns.has(run))) {
+      throw ambiguousHeader();
+    }
     matchedLabels.add(label);
     for (const run of label.runs) claimedLabelRuns.add(run);
     for (const run of orderId.runs) claimedIdRuns.add(run);
@@ -809,18 +840,17 @@ function collectProducts(
     // Alignment can place both fragments under the order, but cannot establish item count.
     if (
       !order.unresolvedProduct &&
-      !order.unsegmentedProductText &&
       pageEndProductText.pageNumber + 1 === pageNumber &&
       firstProduct &&
       firstProduct.start.y >= PAGE_SEAM_TOP_Y &&
       firstProduct.start.y <= US_PRINT_PAGE_TOP_Y &&
       Math.abs(firstProduct.start.x - pageEndProductText.x) <= 4 * scale
     ) {
-      order.unsegmentedProductText = {
+      order.unsegmentedProductText.push({
         productIndex: firstProduct.index,
         before: pageEndProductText.text,
         after: order.products[firstProduct.index],
-      };
+      });
     } else {
       order.unresolvedProduct = true;
     }
@@ -835,7 +865,6 @@ function collectProducts(
   const pageEndFragment =
     reachesPageEnd &&
     !order.unresolvedProduct &&
-    !order.unsegmentedProductText &&
     readPageEndProductText(
       unclaimedItems,
       [...purchaseControlRuns, ...usedTitleItems],
@@ -864,14 +893,21 @@ function finishOrder(order: OpenOrder): AmazonPdfOrderObservation {
     return { ...observation, status: 'invalid' };
   }
   const unsegmentedProductText = order.unsegmentedProductText;
-  if (unsegmentedProductText) {
+  if (unsegmentedProductText.length) {
+    const unsegmentedIndices = new Set(
+      unsegmentedProductText.map(pair => pair.productIndex),
+    );
     return {
       ...observation,
       status: 'valid',
       products: order.products.filter(
-        (_product, index) => index !== unsegmentedProductText.productIndex,
+        (_product, index) => !unsegmentedIndices.has(index),
       ),
-      unsegmentedProductText,
+      unsegmentedProductText: unsegmentedProductText.map((pair, index) => ({
+        ...pair,
+        // Subtract the earlier fragment pairs removed from complete products.
+        productIndex: pair.productIndex - index,
+      })),
     };
   }
   return { ...observation, status: 'valid' };
@@ -952,6 +988,7 @@ export function parseAmazonPdfPages(
         cancelled: false,
         unresolvedProduct: false,
         products: [],
+        unsegmentedProductText: [],
       };
       const nextHeader = headers[index + 1];
       const lowerBound = nextHeader
