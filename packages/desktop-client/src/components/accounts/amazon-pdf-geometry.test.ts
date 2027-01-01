@@ -538,6 +538,29 @@ describe('Amazon order-history geometry', () => {
     });
   });
 
+  it('ignores unrelated text and measured numbers just outside the first ID group lane', () => {
+    const [order] = parseAmazonPdfPages([
+      [
+        ...header(600, '0000001').map(item =>
+          item.text.startsWith('Order #')
+            ? { ...item, width: 71.4226, height: 5.180806 }
+            : item,
+        ),
+        ...product('Mug', 185, 550),
+      ],
+      [
+        { ...text('000', 432.5, 676.84878, 5.180806), width: 8.34 },
+        { ...text('Ref', 435.5, 660, 5.180806), width: 8.34 },
+        ...product('Kettle', 185, 608),
+      ],
+    ]);
+    expect(order).toMatchObject({
+      orderId: '000-0000000-0000001',
+      status: 'valid',
+      products: ['Mug', 'Kettle'],
+    });
+  });
+
   it.each([
     {
       label: 'a split trailing ID group',

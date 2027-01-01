@@ -250,6 +250,24 @@ it.each([
     x: 446,
     width: 19.46,
   },
+  {
+    label: 'the complete first digit group',
+    text: '000',
+    x: 437.1,
+    width: 8.34,
+  },
+  {
+    label: 'two first-group digits with their separator',
+    text: '00-',
+    x: 439.883724544,
+    width: 7.48626467,
+  },
+  {
+    label: 'one first-group digit with its separator',
+    text: '0-',
+    x: 442.66,
+    width: 4.70626467,
+  },
 ])(
   'rejects $label on a lower header row without treating a sidebar number as one',
   async ({ text, x, width }) => {

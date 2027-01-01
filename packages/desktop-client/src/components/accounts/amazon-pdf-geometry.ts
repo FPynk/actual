@@ -331,7 +331,7 @@ function hasDamagedRightHeader(
   return items.some(start => {
     if (claimedIdRuns.has(start)) return false;
     const text = compactHeaderEvidence(start.text);
-    const digits = /^-?(\d{1,7})$/.exec(text)?.[1];
+    const digits = /^-?(\d{1,7})-?$/.exec(text)?.[1];
     const width = start.width;
     // Measured remnants can survive anywhere in the numeric ID field, not just at its end.
     if (
@@ -341,7 +341,8 @@ function hasDamagedRightHeader(
       Number.isFinite(width) &&
       headerColumns.some(({ idLaneX, idEnd, scale }) => {
         if (idEnd === undefined) return false;
-        const dashWidth = text.startsWith('-') ? 1.65 : 0;
+        const dashWidth =
+          (Number(text.startsWith('-')) + Number(text.endsWith('-'))) * 1.65;
         const digitWidth = (width / scale - dashWidth) / digits.length;
         return (
           start.x >= Math.max(idLaneX + 18 * scale, idEnd - 54 * scale) &&
