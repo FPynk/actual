@@ -22,14 +22,13 @@ const order = {
   status: 'valid' as const,
 };
 const file = { name: 'synthetic.pdf' } as File;
-const reviewable = {
+const unsegmented = {
   ...order,
-  status: 'invalid' as const,
-  products: ['Blue edition'],
-  pendingTitleJoin: {
-    fromPage: 1,
+  products: [],
+  unsegmentedProductText: {
     productIndex: 0,
-    prefix: 'Synthetic headphones',
+    before: 'Synthetic headphones',
+    after: 'Blue edition',
   },
 };
 
@@ -124,12 +123,12 @@ describe('readAmazonPdfBatch', () => {
     expect(result.orders).toEqual([]);
   });
 
-  it('uses the original file index and preserves other file errors after review', async () => {
+  it('preserves unsegmented text and other file errors without exposing skipped records', async () => {
     extract
       .mockRejectedValueOnce(new AmazonPdfExtractionError('no-text'))
       .mockResolvedValueOnce([[]]);
     parse.mockResolvedValue([
-      reviewable,
+      unsegmented,
       {
         ...order,
         orderId: '000-0000000-0000002',
@@ -137,33 +136,15 @@ describe('readAmazonPdfBatch', () => {
         products: ['Irrelevant unparsed product'],
       },
     ]);
-    const before = await readAmazonPdfBatch(
+    const result = await readAmazonPdfBatch(
       [file, file],
       'USD',
       new AbortController().signal,
     );
-    expect(before.orders).toEqual([]);
-    expect(before.ready).toBe(false);
-    expect(before.pendingTitleJoins).toEqual([
-      {
-        ...reviewable.pendingTitleJoin,
-        fileIndex: 1,
-        orderId: order.orderId,
-        suffix: 'Blue edition',
-      },
-    ]);
-    expect(JSON.stringify(before)).not.toContain('Irrelevant unparsed product');
-    const after = before.confirmTitleJoin(before.pendingTitleJoins[0]);
-    expect(after.ready).toBe(false);
-    expect(after.orders).toEqual([
-      {
-        ...order,
-        products: ['Synthetic headphones Blue edition'],
-        currency: 'USD',
-      },
-    ]);
-    expect(after.pendingTitleJoins).toEqual([]);
-    expect(after.files).toEqual([
+    expect(result.ready).toBe(false);
+    expect(result.orders).toEqual([{ ...unsegmented, currency: 'USD' }]);
+    expect(JSON.stringify(result)).not.toContain('Irrelevant unparsed product');
+    expect(result.files).toEqual([
       { name: file.name, error: 'no-text' },
       {
         name: file.name,
@@ -176,30 +157,19 @@ describe('readAmazonPdfBatch', () => {
     ]);
   });
 
-  it('recomputes readiness without mutating or rereading the original batch', async () => {
+  it('makes a batch with only unsegmented product text available without a confirmation step', async () => {
     extract.mockResolvedValue([[]]);
-    parse.mockResolvedValue([reviewable]);
-    const before = await readAmazonPdfBatch(
+    parse.mockResolvedValue([unsegmented]);
+    const result = await readAmazonPdfBatch(
       [file],
       'USD',
       new AbortController().signal,
     );
-    const candidate = before.pendingTitleJoins[0];
-    expect(before.ready).toBe(false);
-    const after = before.confirmTitleJoin(candidate);
-    expect(after.ready).toBe(true);
-    expect(after.files[0]).toMatchObject({ validCount: 1, skippedCount: 0 });
-    expect(before.files[0]).toMatchObject({ validCount: 0, skippedCount: 1 });
-    expect(before.orders).toEqual([]);
+    expect(result.ready).toBe(true);
+    expect(result.files[0]).toMatchObject({ validCount: 1, skippedCount: 0 });
+    expect(result.orders).toEqual([{ ...unsegmented, currency: 'USD' }]);
     expect(parse).toHaveBeenCalledOnce();
     expect(extract).toHaveBeenCalledOnce();
-    const reread = await readAmazonPdfBatch(
-      [file],
-      'USD',
-      new AbortController().signal,
-    );
-    expect(reread.ready).toBe(false);
-    expect(() => reread.confirmTitleJoin(candidate)).toThrow();
   });
 
   it('does not read beyond the twenty-file batch limit', async () => {

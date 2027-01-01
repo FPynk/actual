@@ -10,14 +10,12 @@ const purchase = {
   status: 'valid' as const,
 };
 
-const reviewable = {
+const withUnsegmentedText = {
   ...purchase,
-  fileIndex: 4,
-  products: ['Mug', 'Blue edition', 'Notebook'],
-  status: 'invalid' as const,
-  pendingTitleJoin: {
-    prefix: 'Wireless headphones',
-    fromPage: 2,
+  products: ['Mug', 'Notebook'],
+  unsegmentedProductText: {
+    before: 'Wireless headphones',
+    after: 'Blue edition',
     productIndex: 1,
   },
 };
@@ -65,117 +63,109 @@ describe('reconcileAmazonPdfOrders', () => {
     expect(() => reconcileAmazonPdfOrders([purchase], 'ZZZ')).toThrow();
   });
 
-  it('excludes a reviewable order until explicit confirmation and leaves the original unchanged', () => {
-    const before = reconcileAmazonPdfOrders([reviewable], 'USD');
-    expect(before.orders).toEqual([]);
-    expect(before.skippedCount).toBe(1);
-    expect(before.pendingTitleJoins).toEqual([
-      {
-        ...reviewable.pendingTitleJoin,
-        fileIndex: 4,
-        orderId: purchase.orderId,
-        suffix: 'Blue edition',
+  it('keeps an order with only unsegmented product text available for matching', () => {
+    const observation = {
+      ...withUnsegmentedText,
+      products: [],
+      unsegmentedProductText: {
+        ...withUnsegmentedText.unsegmentedProductText,
+        productIndex: 0,
       },
-    ]);
-    const after = before.confirmTitleJoin(before.pendingTitleJoins[0]);
-    expect(after.orders).toEqual([
-      {
-        ...purchase,
-        products: ['Mug', 'Wireless headphones Blue edition', 'Notebook'],
-        currency: 'USD',
-      },
-    ]);
-    expect(after.skippedCount).toBe(0);
-    expect(after.pendingTitleJoins).toEqual([]);
-    expect(reconcileAmazonPdfOrders([reviewable], 'USD').orders).toEqual([]);
-    expect(reviewable.products).toEqual(['Mug', 'Blue edition', 'Notebook']);
+    };
+    const result = reconcileAmazonPdfOrders([observation], 'USD');
+    expect(result.orders).toEqual([{ ...observation, currency: 'USD' }]);
+    expect(result.skippedCount).toBe(0);
   });
 
-  it('rejects a cloned or stale candidate after rebuilding or confirming the batch', () => {
-    const before = reconcileAmazonPdfOrders([reviewable], 'USD');
-    const candidate = before.pendingTitleJoins[0];
-    expect(() => before.confirmTitleJoin({ ...candidate })).toThrow();
-    expect(() =>
-      reconcileAmazonPdfOrders([reviewable], 'USD').confirmTitleJoin(candidate),
-    ).toThrow();
-    expect(() =>
-      before.confirmTitleJoin(candidate).confirmTitleJoin(candidate),
-    ).toThrow();
-  });
-
-  it('does not expose or silently confirm identical observations from two files', () => {
-    const before = reconcileAmazonPdfOrders([reviewable], 'USD');
-    const duplicate = { ...reviewable, fileIndex: 6 };
-    const withDuplicate = reconcileAmazonPdfOrders(
-      [reviewable, duplicate],
+  it('deduplicates unsegmented product text without modifying the order total or text', () => {
+    const result = reconcileAmazonPdfOrders(
+      [withUnsegmentedText, withUnsegmentedText],
       'USD',
     );
-    expect(withDuplicate.orders).toEqual([]);
-    expect(withDuplicate.duplicateCount).toBe(1);
-    expect(withDuplicate.skippedCount).toBe(1);
-    expect(withDuplicate.pendingTitleJoins).toEqual([]);
-    expect(() =>
-      withDuplicate.confirmTitleJoin(before.pendingTitleJoins[0]),
-    ).toThrow();
+    expect(result.orders).toEqual([
+      { ...withUnsegmentedText, currency: 'USD' },
+    ]);
+    expect(result.duplicateCount).toBe(1);
+    expect(result.skippedCount).toBe(0);
   });
 
   it.each([
-    purchase,
     { ...purchase, status: 'cancelled' as const },
-    { ...reviewable, pendingTitleJoin: undefined },
+    { ...withUnsegmentedText, unsegmentedProductText: undefined },
     {
-      ...reviewable,
-      pendingTitleJoin: {
-        ...reviewable.pendingTitleJoin,
-        prefix: 'Another title',
+      ...withUnsegmentedText,
+      unsegmentedProductText: {
+        ...withUnsegmentedText.unsegmentedProductText,
+        before: 'Another title',
       },
     },
     {
-      ...reviewable,
-      pendingTitleJoin: { ...reviewable.pendingTitleJoin, fromPage: 3 },
+      ...withUnsegmentedText,
+      unsegmentedProductText: {
+        ...withUnsegmentedText.unsegmentedProductText,
+        after: 'Another edition',
+      },
     },
     {
-      ...reviewable,
-      pendingTitleJoin: { ...reviewable.pendingTitleJoin, productIndex: 0 },
+      ...withUnsegmentedText,
+      unsegmentedProductText: {
+        ...withUnsegmentedText.unsegmentedProductText,
+        productIndex: 0,
+      },
     },
-  ])('quarantines a different observation of the reviewable order', other => {
+  ])('quarantines discrepancies involving unsegmented text', other => {
     for (const observations of [
-      [reviewable, other],
-      [other, reviewable],
+      [withUnsegmentedText, other],
+      [other, withUnsegmentedText],
     ]) {
       const result = reconcileAmazonPdfOrders(observations, 'USD');
       expect(result.orders).toEqual([]);
-      expect(result.pendingTitleJoins).toEqual([]);
       expect(result.conflictingOrderIds).toEqual([purchase.orderId]);
     }
   });
 
   it.each([
     { date: null },
+    { date: '2000-02-31' },
     { total: null },
     { total: '0.00' },
     { total: '-11.00' },
     { total: '90071992547409.92' },
-    { pendingTitleJoin: { ...reviewable.pendingTitleJoin, productIndex: 3 } },
-    { pendingTitleJoin: { ...reviewable.pendingTitleJoin, fromPage: 0 } },
-  ])('never offers invalid fields for confirmation (%j)', fields => {
+    { products: [''] },
+    {
+      unsegmentedProductText: {
+        ...withUnsegmentedText.unsegmentedProductText,
+        productIndex: 3,
+      },
+    },
+    {
+      unsegmentedProductText: {
+        ...withUnsegmentedText.unsegmentedProductText,
+        before: '',
+      },
+    },
+    {
+      unsegmentedProductText: {
+        ...withUnsegmentedText.unsegmentedProductText,
+        after: '   ',
+      },
+    },
+  ])('excludes unsegmented observations with invalid fields (%j)', fields => {
     const result = reconcileAmazonPdfOrders(
-      [{ ...reviewable, ...fields }],
+      [{ ...withUnsegmentedText, ...fields }],
       'USD',
     );
     expect(result.orders).toEqual([]);
-    expect(result.pendingTitleJoins).toEqual([]);
     expect(result.skippedCount).toBe(1);
   });
 
-  it('does not offer a join for an amount incompatible with the selected currency', () => {
-    const observation = { ...reviewable, total: '11.50' };
+  it('excludes unsegmented orders with a currency-incompatible amount', () => {
+    const observation = { ...withUnsegmentedText, total: '11.50' };
     const japaneseYen = reconcileAmazonPdfOrders([observation], 'JPY');
     expect(japaneseYen.orders).toEqual([]);
-    expect(japaneseYen.pendingTitleJoins).toEqual([]);
     expect(japaneseYen.skippedCount).toBe(1);
-    expect(
-      reconcileAmazonPdfOrders([observation], 'USD').pendingTitleJoins,
-    ).toHaveLength(1);
+    expect(reconcileAmazonPdfOrders([observation], 'USD').orders).toHaveLength(
+      1,
+    );
   });
 });

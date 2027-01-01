@@ -12,34 +12,9 @@ import { parseAmazonPdfPagesInWorker } from './amazon-pdf-worker';
 
 export const MAX_AMAZON_PDF_FILES = 20;
 
-type FailedAmazonPdfFile = { name: string; error: string };
-
 type ParsedAmazonPdfFile =
   | { name: string; records: AmazonPdfOrderObservation[] }
-  | FailedAmazonPdfFile;
-
-type AmazonPdfReconciliation = ReturnType<typeof reconcileAmazonPdfOrders>;
-
-type AmazonPdfBatchResult = Omit<
-  AmazonPdfReconciliation,
-  'confirmTitleJoin'
-> & {
-  files: Array<
-    | FailedAmazonPdfFile
-    | {
-        name: string;
-        observations: number;
-        validCount: number;
-        skippedCount: number;
-        duplicateCount: number;
-        conflictingCount: number;
-      }
-  >;
-  ready: boolean;
-  confirmTitleJoin: (
-    candidate: AmazonPdfReconciliation['pendingTitleJoins'][number],
-  ) => AmazonPdfBatchResult;
-};
+  | { name: string; error: string };
 
 export async function readAmazonPdfBatch(
   files: readonly File[],
@@ -51,9 +26,8 @@ export async function readAmazonPdfBatch(
     throw new Error('Choose between one and twenty PDF files');
   }
   const results: ParsedAmazonPdfFile[] = [];
-  const observations: Array<AmazonPdfOrderObservation & { fileIndex: number }> =
-    [];
-  for (const [fileIndex, file] of files.entries()) {
+  const observations: AmazonPdfOrderObservation[] = [];
+  for (const file of files) {
     if (signal.aborted) {
       throw new DOMException('PDF processing cancelled', 'AbortError');
     }
@@ -70,7 +44,7 @@ export async function readAmazonPdfBatch(
         results.push({ name: file.name, error: 'too-many-orders' });
         continue;
       }
-      observations.push(...fileOrders.map(order => ({ ...order, fileIndex })));
+      observations.push(...fileOrders);
       results.push({ name: file.name, records: fileOrders });
     } catch (error) {
       if (
@@ -90,16 +64,7 @@ export async function readAmazonPdfBatch(
       });
     }
   }
-  return summarizeAmazonPdfBatch(
-    results,
-    reconcileAmazonPdfOrders(observations, currency),
-  );
-}
-
-function summarizeAmazonPdfBatch(
-  results: readonly ParsedAmazonPdfFile[],
-  reconciliation: AmazonPdfReconciliation,
-): AmazonPdfBatchResult {
+  const reconciliation = reconcileAmazonPdfOrders(observations, currency);
   const accepted = new Set(reconciliation.orders.map(order => order.orderId));
   const conflicts = new Set(reconciliation.conflictingOrderIds);
   const seen = new Set<string>();
@@ -135,10 +100,5 @@ function summarizeAmazonPdfBatch(
       results.every(result => !('error' in result)) &&
       reconciliation.orders.length > 0,
     ...reconciliation,
-    confirmTitleJoin: candidate =>
-      summarizeAmazonPdfBatch(
-        results,
-        reconciliation.confirmTitleJoin(candidate),
-      ),
   };
 }

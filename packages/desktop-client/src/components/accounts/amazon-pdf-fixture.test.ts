@@ -5,7 +5,10 @@ import { expect, it, vi } from 'vitest';
 
 import { reconcileAmazonPdfOrders } from './amazon-pdf-batch';
 import { extractAmazonPdfText } from './amazon-pdf-extraction';
-import { parseAmazonPdfPages } from './amazon-pdf-geometry';
+import {
+  AmazonPdfLayoutError,
+  parseAmazonPdfPages,
+} from './amazon-pdf-geometry';
 
 vi.hoisted(() => {
   Object.assign(globalThis, { DOMMatrix: class DOMMatrix {} });
@@ -27,7 +30,7 @@ async function extractSyntheticOrderHistory(
   return extractAmazonPdfText(file, new AbortController().signal);
 }
 
-it('restores a split PDF title under its original order only after confirmation', async () => {
+it('preserves split PDF product text under its original order without assigning an item count', async () => {
   const pages = await extractSyntheticOrderHistory(
     'synthetic-amazon-wrapped-title.pdf',
   );
@@ -40,11 +43,12 @@ it('restores a split PDF title under its original order only after confirmation'
     expect.arrayContaining([
       expect.objectContaining({
         orderId: '000-0000000-0000004',
-        status: 'invalid',
-        pendingTitleJoin: {
-          fromPage: 1,
+        status: 'valid',
+        products: [],
+        unsegmentedProductText: {
           productIndex: 0,
-          prefix: 'Item 04 Variant',
+          before: 'Item 04 Variant',
+          after: 'continuation Variant',
         },
       }),
       expect.objectContaining({
@@ -57,25 +61,77 @@ it('restores a split PDF title under its original order only after confirmation'
       }),
     ]),
   );
-  const before = reconcileAmazonPdfOrders(observations, 'USD');
-  expect(before.orders.map(order => order.orderId)).not.toContain(
-    '000-0000000-0000004',
-  );
-  expect(before.pendingTitleJoins).toEqual([
-    {
-      fileIndex: 0,
-      orderId: '000-0000000-0000004',
-      fromPage: 1,
+  const result = reconcileAmazonPdfOrders(observations, 'USD');
+  expect(
+    result.orders.find(order => order.orderId === '000-0000000-0000004'),
+  ).toMatchObject({
+    date: '2000-02-26',
+    total: '14.00',
+    currency: 'USD',
+    products: [],
+    unsegmentedProductText: {
       productIndex: 0,
-      prefix: 'Item 04 Variant',
-      suffix: 'continuation Variant',
+      before: 'Item 04 Variant',
+      after: 'continuation Variant',
+    },
+  });
+  expect(
+    parseAmazonPdfPages([pages[0]]).find(
+      order => order.orderId === '000-0000000-0000004',
+    ),
+  ).toMatchObject({ status: 'invalid' });
+  expect(() => parseAmazonPdfPages([pages[1]])).toThrow(AmazonPdfLayoutError);
+});
+
+it('keeps separate adjacent products as order text without using the page number for deduplication', async () => {
+  const [firstPage, secondPage] = await extractSyntheticOrderHistory(
+    'synthetic-amazon-wrapped-title.pdf',
+  );
+  // The flattened layout is the same whether these are separate products or a wrap.
+  const pages = [
+    firstPage.map(item => {
+      if (Math.abs(item.x - 185) > 1 || item.y >= 60) return item;
+      return {
+        ...item,
+        text: item.text.trim() === 'Item 04' ? 'Glass water' : 'pitcher',
+      };
+    }),
+    secondPage.map(item => {
+      if (Math.abs(item.x - 185) > 1 || item.y <= 740) return item;
+      return {
+        ...item,
+        text: item.text.trim() === 'continuation' ? 'Cotton tea' : 'towel',
+      };
+    }),
+  ];
+
+  const orderId = '000-0000000-0000004';
+  const leadingPage = firstPage.filter(item => item.y > 520);
+  const matchingObservations = [pages, [leadingPage, ...pages]].flatMap(
+    orderPages =>
+      parseAmazonPdfPages(orderPages).filter(
+        order => order.orderId === orderId,
+      ),
+  );
+  expect(matchingObservations).toHaveLength(2);
+  const result = reconcileAmazonPdfOrders(matchingObservations, 'USD');
+  expect(result.duplicateCount).toBe(1);
+  expect(result.conflictingOrderIds).toEqual([]);
+  expect(result.orders).toEqual([
+    {
+      orderId,
+      status: 'valid',
+      date: '2000-02-26',
+      total: '14.00',
+      currency: 'USD',
+      products: [],
+      unsegmentedProductText: {
+        productIndex: 0,
+        before: 'Glass water pitcher',
+        after: 'Cotton tea towel',
+      },
     },
   ]);
-  const after = before.confirmTitleJoin(before.pendingTitleJoins[0]);
-  expect(
-    after.orders.find(order => order.orderId === '000-0000000-0000004'),
-  ).toMatchObject({ products: ['Item 04 Variant continuation Variant'] });
-  expect(after.pendingTitleJoins).toEqual([]);
 });
 
 it('extracts synthetic multi-page orders and excludes incomplete and cancelled records', async () => {
@@ -168,3 +224,38 @@ it.each([
     );
   },
 );
+
+it('excludes an order when a wide title would absorb its neighboring product with a missing control', async () => {
+  const [firstPage, secondPage] = await extractSyntheticOrderHistory();
+  const damagedPage = secondPage
+    .filter(
+      item =>
+        item.text.trim() !== 'Buy it again' ||
+        Math.abs(item.x - 208) > 1 ||
+        Math.abs(item.y - 411) > 1,
+    )
+    .map(item =>
+      Math.abs(item.x - 134) < 1 && item.y >= 440 && item.y <= 460
+        ? {
+            ...item,
+            text:
+              item.y > 450 ? 'Synthetic headphones' : 'Blue headphones edition',
+            width: 54,
+          }
+        : item,
+    );
+  expect(damagedPage).toHaveLength(secondPage.length - 1);
+  expect(damagedPage.filter(item => item.width === 54)).toHaveLength(2);
+  const orders = parseAmazonPdfPages([firstPage, damagedPage]);
+  expect(
+    orders.find(order => order.orderId === '000-0000000-0000005'),
+  ).toMatchObject({
+    status: 'invalid',
+  });
+  expect(
+    orders.find(order => order.orderId === '000-0000000-0000006'),
+  ).toMatchObject({
+    status: 'valid',
+    products: ['Item 10 Variant...'],
+  });
+});

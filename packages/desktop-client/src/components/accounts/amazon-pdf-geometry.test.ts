@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AmazonPdfLayoutError,
-  MAX_AMAZON_PDF_TITLE_FRAGMENT_LENGTH,
   parseAmazonPdfPages,
 } from './amazon-pdf-geometry';
 import type { AmazonPdfTextItem } from './amazon-pdf-geometry';
@@ -171,6 +170,25 @@ describe('Amazon order-history geometry', () => {
     ).toThrow(AmazonPdfLayoutError);
   });
 
+  it.each([
+    { priorPageEnd: product('Mug', 185, 70) },
+    { priorPageEnd: [text('Wireless headphones', 185, 42)] },
+  ])(
+    'rejects a new page with only a split order ID surviving from its header',
+    ({ priorPageEnd }) => {
+      expect(() =>
+        parseAmazonPdfPages([
+          [...header(120, '0000001'), ...priorPageEnd],
+          [
+            { ...text('000-0000000-', 418, 776), width: 43 },
+            { ...text('0000002', 462, 776), width: 25 },
+            ...product('Electric kettle', 185, 750),
+          ],
+        ]),
+      ).toThrow(AmazonPdfLayoutError);
+    },
+  );
+
   it('rejects an unrelated sheet after a valid Amazon order', () => {
     expect(() =>
       parseAmazonPdfPages([
@@ -215,19 +233,33 @@ describe('Amazon order-history geometry', () => {
     });
   });
 
-  it('keeps a genuine wrap unavailable when the sheet break leaves its first line without a control', () => {
+  it('retains both sides of a genuine wrap without creating a product', () => {
     const [order] = parseAmazonPdfPages([
       [...header(120, '0000001'), text('Wireless headphones', 185, 42)],
       product('Blue edition', 185, 750),
     ]);
     expect(order).toMatchObject({
-      products: ['Blue edition'],
-      status: 'invalid',
-      pendingTitleJoin: {
-        fromPage: 1,
+      products: [],
+      status: 'valid',
+      unsegmentedProductText: {
         productIndex: 0,
-        prefix: 'Wireless headphones',
+        before: 'Wireless headphones',
+        after: 'Blue edition',
       },
+    });
+  });
+
+  it('preserves the full text of both fragments beyond the old preview length', () => {
+    const before = 'x'.repeat(300);
+    const after = 'y'.repeat(310);
+    const [order] = parseAmazonPdfPages([
+      [...header(120, '0000001'), text(before, 185, 42)],
+      product(after, 185, 750),
+    ]);
+    expect(order).toMatchObject({
+      products: [],
+      status: 'valid',
+      unsegmentedProductText: { before, after, productIndex: 0 },
     });
   });
 
@@ -236,7 +268,7 @@ describe('Amazon order-history geometry', () => {
     { label: 'three periods', suffix: '...' },
     { label: 'a Unicode ellipsis', suffix: '…' },
   ])(
-    'does not merge a title ending with $label into the next product when its control is missing',
+    'retains separate products with $label as unsegmented text across a page seam',
     ({ suffix }) => {
       const [order] = parseAmazonPdfPages([
         [
@@ -248,13 +280,14 @@ describe('Amazon order-history geometry', () => {
       ]);
       expect(order).toMatchObject({
         orderId: '000-0000000-0000001',
-        products: ['Electric kettle'],
-        status: 'invalid',
+        products: [],
+        status: 'valid',
+        unsegmentedProductText: {
+          productIndex: 0,
+          before: `Wireless headphones Blue edition${suffix}`,
+          after: 'Electric kettle',
+        },
       });
-      // These geometries cannot distinguish a true wrap from a missing control.
-      expect(order.pendingTitleJoin?.prefix).toBe(
-        `Wireless headphones Blue edition${suffix}`,
-      );
     },
   );
 
@@ -267,20 +300,20 @@ describe('Amazon order-history geometry', () => {
       orderId: '000-0000000-0000001',
       status: 'invalid',
     });
-    expect(order.pendingTitleJoin).toBeUndefined();
+    expect(order.unsegmentedProductText).toBeUndefined();
   });
 
-  it('records the actual page and product indices when earlier products were complete', () => {
+  it('records the insertion index among earlier and later complete products without a page index', () => {
     const [order] = parseAmazonPdfPages([
       [...header(600, '0000001'), ...product('Mug', 185, 550)],
       [...product('Notebook', 185, 750), text('Wireless headphones', 185, 42)],
-      product('Blue edition', 185, 750),
+      [...product('Blue edition', 185, 750), ...product('Kettle', 185, 680)],
     ]);
-    expect(order.products).toEqual(['Mug', 'Notebook', 'Blue edition']);
-    expect(order.pendingTitleJoin).toEqual({
-      fromPage: 2,
+    expect(order.products).toEqual(['Mug', 'Notebook', 'Kettle']);
+    expect(order.unsegmentedProductText).toEqual({
       productIndex: 2,
-      prefix: 'Wireless headphones',
+      before: 'Wireless headphones',
+      after: 'Blue edition',
     });
   });
 
@@ -294,19 +327,13 @@ describe('Amazon order-history geometry', () => {
       label: 'after a malformed earlier purchase control',
       first: [text('Buy it', 203, 75, 5), text('Headphones', 185, 42)],
     },
-    {
-      label: 'with an overlong prefix',
-      first: [
-        text('x'.repeat(MAX_AMAZON_PDF_TITLE_FRAGMENT_LENGTH + 1), 185, 42),
-      ],
-    },
-  ])('does not offer a join $label', ({ first }) => {
+  ])('does not accept unsegmented text $label', ({ first }) => {
     const [order] = parseAmazonPdfPages([
       [...header(120, '0000001'), ...first],
       product('Blue edition', 185, 750),
     ]);
     expect(order.status).toBe('invalid');
-    expect(order.pendingTitleJoin).toBeUndefined();
+    expect(order.unsegmentedProductText).toBeUndefined();
   });
 
   it.each([
@@ -326,21 +353,13 @@ describe('Amazon order-history geometry', () => {
       continuation: product('Blue edition', 185, 690),
     },
     {
-      label: 'with an overlong suffix',
-      continuation: product(
-        'x'.repeat(MAX_AMAZON_PDF_TITLE_FRAGMENT_LENGTH + 1),
-        185,
-        750,
-      ),
-    },
-    {
       label: 'with a separate unclaimed later item',
       continuation: [
         ...product('Blue edition', 185, 750),
         text('Lost control', 185, 690),
       ],
     },
-  ])('does not offer a join $label', ({ continuation }) => {
+  ])('does not accept unsegmented text $label', ({ continuation }) => {
     const [order, nextOrder] = parseAmazonPdfPages([
       [...header(120, '0000001'), text('Headphones', 185, 42)],
       [
@@ -350,7 +369,7 @@ describe('Amazon order-history geometry', () => {
       ],
     ]);
     expect(order.status).toBe('invalid');
-    expect(order.pendingTitleJoin).toBeUndefined();
+    expect(order.unsegmentedProductText).toBeUndefined();
     expect(nextOrder).toMatchObject({ status: 'valid', products: ['Kettle'] });
   });
 
@@ -360,7 +379,7 @@ describe('Amazon order-history geometry', () => {
       [...header(780, '0000002'), ...product('Blue edition', 185, 750)],
     ]);
     expect(order.status).toBe('invalid');
-    expect(order.pendingTitleJoin).toBeUndefined();
+    expect(order.unsegmentedProductText).toBeUndefined();
     expect(nextOrder).toMatchObject({
       orderId: '000-0000000-0000002',
       status: 'valid',
@@ -368,44 +387,47 @@ describe('Amazon order-history geometry', () => {
     });
   });
 
-  it('does not offer a join when the file ends before the suffix', () => {
+  it('does not preserve unverified fragments when the file ends before the next fragment', () => {
     const [order] = parseAmazonPdfPages([
       [...header(120, '0000001'), text('Headphones', 185, 42)],
     ]);
     expect(order.status).toBe('invalid');
-    expect(order.pendingTitleJoin).toBeUndefined();
+    expect(order.unsegmentedProductText).toBeUndefined();
   });
 
-  it('does not offer a join when a second seam would also need review', () => {
+  it('does not preserve unsegmented text when there are two unsupported seams', () => {
     const [order] = parseAmazonPdfPages([
       [...header(120, '0000001'), text('Headphones', 185, 42)],
       [...product('Blue edition', 185, 750), text('Notebook', 185, 42)],
       product('Large edition', 185, 750),
     ]);
     expect(order.status).toBe('invalid');
-    expect(order.pendingTitleJoin).toBeUndefined();
+    expect(order.unsegmentedProductText).toBeUndefined();
   });
 
   it.each([
     { date: 'February 31, 2000' },
     { total: '$0.00' },
     { total: '-$11.00' },
-  ])('does not offer a join for invalid order fields (%j)', fields => {
-    const [order] = parseAmazonPdfPages([
-      [...header(120, '0000001', fields), text('Headphones', 185, 42)],
-      product('Blue edition', 185, 750),
-    ]);
-    expect(order.status).toBe('invalid');
-    expect(order.pendingTitleJoin).toBeUndefined();
-  });
+  ])(
+    'does not retain unsegmented text for invalid order fields (%j)',
+    fields => {
+      const [order] = parseAmazonPdfPages([
+        [...header(120, '0000001', fields), text('Headphones', 185, 42)],
+        product('Blue edition', 185, 750),
+      ]);
+      expect(order.status).toBe('invalid');
+      expect(order.unsegmentedProductText).toBeUndefined();
+    },
+  );
 
-  it('keeps cancellation sticky when the order otherwise has a reviewable seam', () => {
+  it('keeps cancellation sticky when the order otherwise has supported seam text', () => {
     const [order] = parseAmazonPdfPages([
       [...header(120, '0000001'), text('Headphones', 185, 42)],
       [...product('Blue edition', 185, 750), text('Cancelled', 115, 700)],
     ]);
     expect(order.status).toBe('cancelled');
-    expect(order.pendingTitleJoin).toBeUndefined();
+    expect(order.unsegmentedProductText).toBeUndefined();
   });
 
   it.each([
@@ -452,6 +474,29 @@ describe('Amazon order-history geometry', () => {
       status: 'valid',
     });
   });
+
+  it.each([54, 60])(
+    'rejects a neighboring product whose purchase control is missing with a left title width of %i',
+    width => {
+      const page = [
+        ...header(600, '0000001'),
+        { ...text('Synthetic mug', 185, 550), width },
+        text('Buy it again', 203, 530, 5),
+        text('Electric kettle', 245, 550),
+      ];
+      const [incomplete] = parseAmazonPdfPages([page]);
+      expect(incomplete.status).toBe('invalid');
+      expect(incomplete.products.join(' ')).not.toContain('Electric kettle');
+      expect(incomplete.unsegmentedProductText).toBeUndefined();
+      const [complete] = parseAmazonPdfPages([
+        [...page, text('Buy it again', 263, 530, 5)],
+      ]);
+      expect(complete).toMatchObject({
+        products: ['Synthetic mug', 'Electric kettle'],
+        status: 'valid',
+      });
+    },
+  );
 
   it('keeps a product with its complete split purchase control', () => {
     const [order] = parseAmazonPdfPages([
