@@ -233,8 +233,10 @@ export function matchAmazonTransactions(
   });
   const toDay = (date: string) => calendarDay(date, dateFormatter);
   const transactionsByDay = new Map<string, string[]>();
-  const amazonTransactions = transactions.filter(transaction =>
-    amazonPayee.test(transaction.payee.trim()),
+  const amazonTransactions = transactions.filter(
+    transaction =>
+      amazonPayee.test(transaction.payee.trim()) &&
+      !('source' in data && transaction.amount > 0),
   );
   const transactionKey = (currency: string, amount: number, day: number) =>
     JSON.stringify([currency, amount, day]);

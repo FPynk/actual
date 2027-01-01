@@ -114,8 +114,8 @@ describe('matchAmazonTransactions', () => {
     expect(rows.slice(1).map(row => row.status)).toEqual([
       'unmatched',
       'unmatched',
-      'unmatched',
     ]);
+    expect(rows.map(row => row.id)).not.toContain('credit');
     expect(rows[1].manualOptions?.[0]).toMatchObject({
       unsegmentedProductText: sections,
       matchDates: ['2026-11-29'],
@@ -304,29 +304,42 @@ describe('matchAmazonTransactions', () => {
     ).toBe('unmatched');
   });
 
-  it('does not reuse an order found in a malformed Notes marker on another account', () => {
-    const orderId = '111-1234567-1234567';
-    const data = {
-      source: 'pdf' as const,
-      ...reconcileAmazonPdfOrders(
-        [
-          {
-            status: 'valid',
-            orderId,
-            date: '2026-11-29',
-            total: '53.11',
-            products: ['Foil'],
-          },
-        ],
-        'USD',
-      ),
-    };
-    const notes = buildAmazonNotesIndex([
-      { id: 'other-account', notes: `[Amazon Order: ${orderId})` },
-    ]);
-    const [row] = matchAmazonTransactions([transaction('charge')], data, notes);
-    expect(row).toMatchObject({ status: 'unmatched', manualOptions: [] });
-  });
+  it.each(['punctuation', 'missing-colon'])(
+    'does not reuse an order found in a malformed Notes marker on another account: %s',
+    marker => {
+      const orderId = '111-1234567-1234567';
+      const data = {
+        source: 'pdf' as const,
+        ...reconcileAmazonPdfOrders(
+          [
+            {
+              status: 'valid',
+              orderId,
+              date: '2026-11-29',
+              total: '53.11',
+              products: ['Foil'],
+            },
+          ],
+          'USD',
+        ),
+      };
+      const notes = buildAmazonNotesIndex([
+        {
+          id: 'other-account',
+          notes:
+            marker === 'punctuation'
+              ? `[Amazon Order: ${orderId})`
+              : `[Amazon Order ${orderId}]`,
+        },
+      ]);
+      const [row] = matchAmazonTransactions(
+        [transaction('charge')],
+        data,
+        notes,
+      );
+      expect(row).toMatchObject({ status: 'unmatched', manualOptions: [] });
+    },
+  );
 
   it('qualifies only the documented, trimmed, case-insensitive displayed payees', () => {
     const payees = [

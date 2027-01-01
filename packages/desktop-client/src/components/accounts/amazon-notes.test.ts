@@ -267,6 +267,18 @@ describe('Amazon purchase ownership', () => {
     },
   );
 
+  it('reserves recognizable canonical IDs when a marker is missing its colon', () => {
+    const orderId = '112-0000000-0000001';
+    const index = buildAmazonNotesIndex([
+      { id: 'order-owner', notes: `[Amazon Order ${orderId}]` },
+      { id: 'refund-owner', notes: `[Amazon Refund ${orderId}]` },
+      { id: 'other', notes: '[Amazon Order ordinary-text]' },
+    ]);
+    expect(index.purchaseOwners.get(orderId)).toEqual(new Set(['order-owner']));
+    expect(index.unresolvedRefundOrderIds.has(orderId)).toBe(true);
+    expect(index.purchaseOwners.has('ordinary-text')).toBe(false);
+  });
+
   it('releases a purchase when a fresh lookup sees it was removed from Notes', () => {
     const selection = [{ ...purchase, transactionId: 'card-b' }];
     const before = buildAmazonNotesIndex([
