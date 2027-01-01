@@ -301,7 +301,7 @@ function hasDamagedRightHeader(
     const id = text.replace(/^#/, '');
     return (
       text === 'order' ||
-      text === '#' ||
+      /^#\d{0,3}-?$/.test(text) ||
       text.startsWith(marker) ||
       partialOrderIdLabel.test(text) ||
       rightHeaderIdPrefix.test(id) ||
@@ -317,6 +317,21 @@ function hasDamagedRightHeader(
   return items.some(start => {
     if (claimedIdRuns.has(start)) return false;
     let text = compactHeaderEvidence(start.text);
+    const possibleMiddleGroup = /^\d{7}$/.test(text);
+    const possibleClippedTail = /^\d{5}$/.test(text);
+    if (
+      (possibleMiddleGroup || possibleClippedTail) &&
+      start.y >= PAGE_SEAM_TOP_Y &&
+      start.y <= US_PRINT_PAGE_TOP_Y &&
+      headerColumns.some(({ right, scale }) => {
+        const offset = (start.x - right) / scale;
+        return possibleMiddleGroup
+          ? offset >= 20 && offset <= 35
+          : offset >= 45 && offset <= 65;
+      })
+    ) {
+      return true;
+    }
     if (
       /^(?:ord|orde)$/.test(text) &&
       headerColumns.some(

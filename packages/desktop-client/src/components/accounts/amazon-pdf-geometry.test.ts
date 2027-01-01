@@ -405,6 +405,7 @@ describe('Amazon order-history geometry', () => {
       [
         text('2024', 418, 776),
         text('Order details', 418, 765),
+        text('# 000', 521, 760),
         text('000-0000000-', 521, 765),
         text('0000002', 521, 750),
         ...product('000-0000000-', 185, 750),
@@ -417,7 +418,16 @@ describe('Amazon order-history geometry', () => {
     });
   });
 
-  it.each(['Order', '#', '000-00000000000002', '00000000000000002'])(
+  it.each([
+    'Order',
+    '#',
+    '# 1',
+    '# 12',
+    '# 000',
+    '# 00-',
+    '000-00000000000002',
+    '00000000000000002',
+  ])(
     'does not assign a later product to the open order when right-header evidence %s survives',
     fragment => {
       expect(() =>
@@ -439,6 +449,38 @@ describe('Amazon order-history geometry', () => {
         ],
       ]),
     ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+  });
+
+  it.each([
+    { digits: '0000000', x: 446 },
+    { digits: '00002', x: 475 },
+  ])(
+    'rejects $digits in a plausible ID subcolumn at the top of a continuation sheet',
+    ({ digits, x }) => {
+      expect(() =>
+        parseAmazonPdfPages([
+          [...header(600, '0000001'), ...product('Mug', 185, 550)],
+          [text(digits, x, 776, 5), ...product('Kettle', 185, 750)],
+        ]),
+      ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+    },
+  );
+
+  it('does not treat short unprefixed groups outside plausible header positions as an ID', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(600, '0000001'), ...product('Mug', 185, 550)],
+      [
+        text('0000000', 446, 690, 5),
+        text('00002', 475, 688, 5),
+        text('00002', 521, 776, 5),
+        ...product('Kettle', 185, 750),
+      ],
+    ]);
+    expect(order).toMatchObject({
+      orderId: '000-0000000-0000001',
+      status: 'valid',
+      products: ['Mug', 'Kettle'],
+    });
   });
 
   it.each([
