@@ -586,6 +586,26 @@ describe('Amazon order-history geometry', () => {
     });
   });
 
+  it('reports a lower orphan Total in the verified total column as ambiguous header evidence', () => {
+    expect(() =>
+      parseAmazonPdfPages([
+        [...header(600, '0000001'), ...product('Mug', 185, 550)],
+        [text('Total', 181, 676.85, 5), ...product('Kettle', 185, 608)],
+      ]),
+    ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+  });
+
+  it('retains a controlled product named Total within the lower total column', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(600, '0000001'), ...product('Mug', 185, 550)],
+      product('Total', 181, 676.85),
+    ]);
+    expect(order).toMatchObject({
+      status: 'valid',
+      products: ['Mug', 'Total'],
+    });
+  });
+
   it.each([
     { value: '-0000002', x: 462 },
     { value: '–0000002', x: 462 },
@@ -759,6 +779,72 @@ describe('Amazon order-history geometry', () => {
       ],
     });
   });
+
+  it.each([
+    { first: 'Wireless headphones', second: 'Electric kettle' },
+    { first: 'Synthetic item', second: 'Synthetic item' },
+  ])(
+    'keeps two aligned lanes at the same seam in source order ($first / $second)',
+    ({ first, second }) => {
+      const [order] = parseAmazonPdfPages([
+        [
+          ...header(120, '0000001'),
+          text(first, 134, 42),
+          text(second, 185, 42),
+        ],
+        [
+          ...product('Blue edition', 134, 750),
+          ...product('Glass edition', 185, 750),
+          ...product('Mug', 185, 680),
+          text('Notebook', 185, 42),
+        ],
+        product('Large edition', 185, 750),
+      ]);
+      expect(order).toMatchObject({
+        orderId: '000-0000000-0000001',
+        status: 'valid',
+        products: ['Mug'],
+        unsegmentedProductText: [
+          {
+            productIndex: 0,
+            before: `${first}\n${second}`,
+            after: 'Blue edition\nGlass edition',
+          },
+          { productIndex: 1, before: 'Notebook', after: 'Large edition' },
+        ],
+      });
+    },
+  );
+
+  it.each([
+    {
+      label: 'an interleaved complete product',
+      prefix: [text('Headphones', 134, 42), text('Kettle', 246, 42)],
+      row: [
+        ...product('Blue edition', 134, 750),
+        ...product('Mug', 190, 750),
+        ...product('Glass edition', 246, 750),
+      ],
+    },
+    {
+      label: 'a missing control',
+      prefix: [text('Headphones', 134, 42), text('Kettle', 185, 42)],
+      row: [
+        ...product('Blue edition', 134, 750),
+        text('Glass edition', 185, 750),
+      ],
+    },
+  ])(
+    'leaves a multi-lane seam unavailable when there is $label',
+    ({ prefix, row }) => {
+      const [order] = parseAmazonPdfPages([
+        [...header(120, '0000001'), ...prefix],
+        [...row, ...header(675, '0000002'), ...product('Mug', 185, 630)],
+      ]);
+      expect(order.status).toBe('invalid');
+      expect(order.unsegmentedProductText).toBeUndefined();
+    },
+  );
 
   it.each([
     {

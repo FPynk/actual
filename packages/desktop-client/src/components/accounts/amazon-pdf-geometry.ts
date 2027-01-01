@@ -96,13 +96,21 @@ type HeaderToken = {
   text: string;
 };
 
+type PageEndProductFragment =
+  | { x: number; text: string }
+  | { row: readonly NormalizedTextItem[] };
+
+type CollectedPageBreakText = UnsegmentedAmazonPdfProductText & {
+  coveredProductCount: number;
+};
+
 type OpenOrder = {
   header: Header;
   cancelled: boolean;
   unresolvedProduct: boolean;
   products: string[];
-  pageEndProductText?: { pageNumber: number; text: string; x: number };
-  unsegmentedProductText: UnsegmentedAmazonPdfProductText[];
+  pageEndProductText?: PageEndProductFragment & { pageNumber: number };
+  unsegmentedProductText: CollectedPageBreakText[];
 };
 
 function parseOrderDate(value: string) {
@@ -355,23 +363,35 @@ function hasDamagedRightHeader(
           start.x >= idLaneX + 35 * scale &&
           start.x <= idLaneX + (inUpperHeaderArea ? 76 : 65) * scale;
         const inMeasuredLane =
-          inUpperHeaderArea &&
           idEnd !== undefined &&
           start.x >= idEnd - 38 * scale &&
           start.x <= idEnd + 6 * scale;
         if (!inCanonicalLane && !inMeasuredLane) return false;
         const inFullSuffixLane =
           inCanonicalLane && start.x <= idLaneX + 65 * scale;
-        // Short unprefixed remnants need a measured endpoint near the printed ID end.
+        // Off the upper header area, require a tight match between two measured ends.
         const endsNearIdSuffix = (item: AmazonPdfTextItem, digits: string) => {
-          if (!inUpperHeaderArea || !/^\d{1,7}$/.test(digits)) {
+          if (!/^\d{1,7}$/.test(digits)) {
             return false;
           }
-          // Without a measured width, estimate only to reject ambiguous evidence.
-          const width =
+          const measuredWidth =
             item.width && item.width > 0 && Number.isFinite(item.width)
               ? item.width
-              : compactHeaderEvidence(item.text).length * 2.8 * scale;
+              : undefined;
+          const lastRunDigitCount = compactHeaderEvidence(item.text).length;
+          if (!inUpperHeaderArea) {
+            if (idEnd === undefined || measuredWidth === undefined) {
+              return false;
+            }
+            const digitWidth = measuredWidth / lastRunDigitCount / scale;
+            return (
+              digitWidth >= 2 &&
+              digitWidth <= 3.5 &&
+              Math.abs(item.x + measuredWidth - idEnd) <= 2 * scale
+            );
+          }
+          // Without a measured width, estimate only to reject ambiguous evidence.
+          const width = measuredWidth ?? lastRunDigitCount * 2.8 * scale;
           const end = item.x + width;
           const endOffset = (end - idLaneX) / scale;
           return (
@@ -717,17 +737,33 @@ function findHeaders(
       ),
   );
   const headerColumns = previousHeader ? [previousHeader, ...headers] : headers;
-  const hasUnclaimedTopTotal = totals.some(
-    total =>
-      !matchedTotalLabels.has(total) &&
-      total.start.y >= PAGE_SEAM_TOP_Y &&
-      total.start.y <= US_PRINT_PAGE_TOP_Y &&
-      headerColumns.some(
-        ({ totalLabelX, scale }) =>
-          totalLabelX !== undefined &&
-          Math.abs(total.start.x - totalLabelX) <= 2 * scale,
-      ),
-  );
+  const hasUnclaimedHeaderTotal = totals.some(total => {
+    const { x, y } = total.start;
+    if (matchedTotalLabels.has(total) || y < 0 || y > US_PRINT_PAGE_TOP_Y) {
+      return false;
+    }
+    const columns = headerColumns.filter(
+      ({ totalLabelX, scale }) =>
+        totalLabelX !== undefined && Math.abs(x - totalLabelX) <= 2 * scale,
+    );
+    if (!columns.length) return false;
+    if (y >= PAGE_SEAM_TOP_Y) return true;
+    // A lower Total could be a product title if a local purchase control supports it.
+    return !columns.some(({ right, scale }) =>
+      items.some(item => {
+        const gap = y - item.y;
+        return (
+          gap >= 10 * scale &&
+          gap <= 40 * scale &&
+          Math.abs(item.x - x - 18 * scale) <= 4 * scale &&
+          looksLikePurchaseControl(item) &&
+          readExactLineLabel(item, items, scale, right, [
+            compactPurchaseControl,
+          ]) !== null
+        );
+      }),
+    );
+  });
   if (
     matchedLabels.size !== labels.length ||
     items.some(
@@ -736,7 +772,7 @@ function findHeaders(
     hasUnclaimedSplitOrderId(items, claimedIdRuns) ||
     hasDamagedRightHeader(items, claimedIdRuns, headerColumns) ||
     hasDamagedPlacedHeader(items, claimedLabelRuns, headerColumns) ||
-    hasUnclaimedTopTotal ||
+    hasUnclaimedHeaderTotal ||
     hasUnclaimedSplitLabel ||
     hasUnclaimedHeaderValues(items, headers)
   ) {
@@ -841,7 +877,7 @@ function readPageEndProductText(
   claimedItems: readonly AmazonPdfTextItem[],
   scale: number,
   right: number,
-) {
+): PageEndProductFragment | null {
   const first = unclaimedItems[0];
   if (
     first.y > PAGE_SEAM_BOTTOM_Y ||
@@ -849,6 +885,10 @@ function readPageEndProductText(
     claimedItems.some(item => item.y <= first.y + 5 * scale)
   ) {
     return null;
+  }
+  if (unclaimedItems.every(item => first.y - item.y <= 2 * scale)) {
+    const row = [...unclaimedItems].sort((a, b) => a.x - b.x);
+    if (row[row.length - 1].x - row[0].x >= 43 * scale) return { row };
   }
   const text: string[] = [];
   const consumed = new Set<AmazonPdfTextItem>();
@@ -867,6 +907,66 @@ function readPageEndProductText(
     previousLine = start;
   }
   return { x: first.x, text: text.join(' ') };
+}
+
+function alignPageEndProductText(
+  fragment: PageEndProductFragment,
+  openingRow: readonly { start: AmazonPdfTextItem; index: number }[],
+  products: readonly string[],
+  scale: number,
+  right: number,
+): CollectedPageBreakText | null {
+  const align = (x: number) =>
+    openingRow.filter(
+      ({ start }) =>
+        start.y >= PAGE_SEAM_TOP_Y &&
+        start.y <= US_PRINT_PAGE_TOP_Y &&
+        Math.abs(start.x - x) <= 4 * scale,
+    );
+  if ('x' in fragment) {
+    const [aligned, competing] = align(fragment.x);
+    return aligned && !competing
+      ? {
+          productIndex: aligned.index,
+          coveredProductCount: 1,
+          before: fragment.text,
+          after: products[aligned.index],
+        }
+      : null;
+  }
+
+  // Only a contiguous block of opening titles fits in a single unsegmented section.
+  const indices: number[] = [];
+  const before: string[] = [];
+  const consumed = new Set<AmazonPdfTextItem>();
+  for (const start of fragment.row) {
+    if (consumed.has(start)) continue;
+    const [aligned, competing] = align(start.x);
+    const previous = indices.at(-1);
+    if (
+      !aligned ||
+      competing ||
+      (previous !== undefined && aligned.index !== previous + 1)
+    ) {
+      return null;
+    }
+    const next = openingRow.find(
+      product => product.index === aligned.index + 1,
+    );
+    const laneRight = next ? next.start.x - 4 * scale : right;
+    const line = readTitleLine(start, fragment.row, scale, laneRight);
+    if (!line || line.runs.some(run => consumed.has(run))) return null;
+    for (const run of line.runs) consumed.add(run);
+    indices.push(aligned.index);
+    before.push(line.text);
+  }
+  if (indices.length < 2) return null;
+  return {
+    productIndex: indices[0],
+    coveredProductCount: indices.length,
+    before: before.join('\n'),
+    after: indices.map(index => products[index]).join('\n'),
+  };
 }
 
 function collectProducts(
@@ -991,26 +1091,23 @@ function collectProducts(
   order.pageEndProductText = undefined;
   if (pageEndProductText) {
     // Alignment can place both fragments under the order, but cannot establish item count.
-    const [alignedProduct, competingProduct] = firstRowProducts.filter(
-      ({ start }) =>
-        start.y >= PAGE_SEAM_TOP_Y &&
-        start.y <= US_PRINT_PAGE_TOP_Y &&
-        Math.abs(start.x - pageEndProductText.x) <= 4 * scale,
-    );
-    if (
+    const alignedText =
       !order.unresolvedProduct &&
       pageEndProductText.pageNumber + 1 === pageNumber &&
       firstRowProducts.length === rows[0]?.length &&
-      alignedProduct &&
-      !competingProduct
-    ) {
+      alignPageEndProductText(
+        pageEndProductText,
+        firstRowProducts,
+        order.products,
+        scale,
+        right,
+      );
+    if (alignedText) {
       order.unsegmentedProductText.push({
-        ...(beforeProductIndex === alignedProduct.index
+        ...alignedText,
+        ...(beforeProductIndex === alignedText.productIndex
           ? {}
           : { beforeProductIndex }),
-        productIndex: alignedProduct.index,
-        before: pageEndProductText.text,
-        after: order.products[alignedProduct.index],
       });
     } else {
       order.unresolvedProduct = true;
@@ -1055,24 +1152,31 @@ function finishOrder(order: OpenOrder): AmazonPdfOrderObservation {
   }
   const unsegmentedProductText = order.unsegmentedProductText;
   if (unsegmentedProductText.length) {
-    const unsegmentedIndices = new Set(
-      unsegmentedProductText.map(pair => pair.productIndex),
-    );
+    const unsegmentedIndices = new Set<number>();
+    const sections: UnsegmentedAmazonPdfProductText[] = [];
+    for (const pair of unsegmentedProductText) {
+      const previouslyRemoved = unsegmentedIndices.size;
+      sections.push({
+        before: pair.before,
+        after: pair.after,
+        productIndex: pair.productIndex - previouslyRemoved,
+        ...(pair.beforeProductIndex === undefined
+          ? {}
+          : {
+              beforeProductIndex: pair.beforeProductIndex - previouslyRemoved,
+            }),
+      });
+      for (let offset = 0; offset < pair.coveredProductCount; offset++) {
+        unsegmentedIndices.add(pair.productIndex + offset);
+      }
+    }
     return {
       ...observation,
       status: 'valid',
       products: order.products.filter(
         (_product, index) => !unsegmentedIndices.has(index),
       ),
-      unsegmentedProductText: unsegmentedProductText.map((pair, index) => ({
-        before: pair.before,
-        after: pair.after,
-        // Subtract the earlier fragment pairs removed from complete products.
-        productIndex: pair.productIndex - index,
-        ...(pair.beforeProductIndex === undefined
-          ? {}
-          : { beforeProductIndex: pair.beforeProductIndex - index }),
-      })),
+      unsegmentedProductText: sections,
     };
   }
   return { ...observation, status: 'valid' };

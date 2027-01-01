@@ -230,6 +230,42 @@ it('does not assign PDF products to the prior order when only a hash and short I
   );
 });
 
+it('rejects a measured ID suffix on a lower header row without treating a sidebar number as one', async () => {
+  const [firstPage, secondPage] = await extractSyntheticOrderHistory();
+  const marker = secondPage.find(
+    item => item.text.trim() === 'Order # 000-0000000-0000005',
+  );
+  if (!marker?.width) throw new Error('Expected a measured synthetic header');
+  expect(marker.y).toBeLessThan(700);
+  const damagedPage = secondPage.filter(
+    item => item.y > marker.y + 2 || item.y < marker.y - 14,
+  );
+  const suffixWidth = 5.56;
+  const suffix = {
+    ...marker,
+    text: '05',
+    x: marker.x + marker.width - suffixWidth,
+    width: suffixWidth,
+  };
+  expect(damagedPage.some(item => item.text.trim() === 'Item 06')).toBe(true);
+  expect(() =>
+    parseAmazonPdfPages([firstPage, [...damagedPage, suffix]]),
+  ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+  const orders = parseAmazonPdfPages([
+    firstPage,
+    [...damagedPage, { ...suffix, x: 521 }],
+  ]);
+  expect(
+    orders.find(order => order.orderId === '000-0000000-0000004'),
+  ).toMatchObject({
+    status: 'valid',
+    products: expect.arrayContaining([
+      'Item 06 Variant...',
+      'Item 09 Variant...',
+    ]),
+  });
+});
+
 it('extracts synthetic multi-page orders and excludes incomplete and cancelled records', async () => {
   const pages = await extractSyntheticOrderHistory();
   const observations = parseAmazonPdfPages(pages);
