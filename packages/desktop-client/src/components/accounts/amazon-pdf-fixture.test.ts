@@ -10,15 +10,14 @@ vi.hoisted(() => {
   Object.assign(globalThis, { DOMMatrix: class DOMMatrix {} });
 });
 
-async function extractSyntheticOrderHistory() {
+async function extractSyntheticOrderHistory(
+  fixture = 'synthetic-amazon-history.pdf',
+) {
   const workerModule = 'pdfjs-dist/legacy/build/pdf.worker.mjs';
   const worker = await import(/* @vite-ignore */ workerModule);
   Object.assign(globalThis, { pdfjsWorker: worker });
   const bytes = await readFile(
-    path.join(
-      process.cwd(),
-      'src/components/accounts/__fixtures__/synthetic-amazon-history.pdf',
-    ),
+    path.join(process.cwd(), 'src/components/accounts/__fixtures__', fixture),
   );
   const file = {
     size: bytes.length,
@@ -26,6 +25,32 @@ async function extractSyntheticOrderHistory() {
   } as File;
   return extractAmazonPdfText(file, new AbortController().signal);
 }
+
+it('fails closed on an ambiguous title genuinely split between PDF pages', async () => {
+  const pages = await extractSyntheticOrderHistory(
+    'synthetic-amazon-wrapped-title.pdf',
+  );
+  expect(
+    pages[0].some(item => item.text.trim() === 'Item 04' && item.y < 60),
+  ).toBe(true);
+  expect(pages[1].some(item => item.text.trim() === 'continuation')).toBe(true);
+  expect(parseAmazonPdfPages(pages)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        orderId: '000-0000000-0000004',
+        status: 'invalid',
+      }),
+      expect.objectContaining({
+        orderId: '000-0000000-0000003',
+        status: 'valid',
+      }),
+      expect.objectContaining({
+        orderId: '000-0000000-0000002',
+        status: 'cancelled',
+      }),
+    ]),
+  );
+});
 
 it('extracts synthetic multi-page orders and excludes incomplete and cancelled records', async () => {
   const pages = await extractSyntheticOrderHistory();

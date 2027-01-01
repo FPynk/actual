@@ -54,7 +54,6 @@ type OpenOrder = {
   cancelled: boolean;
   unresolvedProduct: boolean;
   products: string[];
-  pendingTitle: AmazonPdfTextItem[];
 };
 
 function parseOrderDate(value: string) {
@@ -358,22 +357,6 @@ function collectProducts(
     controls.push(item);
     for (const run of runs) purchaseControlRuns.add(run);
   }
-  const pendingTitle = order.pendingTitle;
-  const firstPending = pendingTitle[0];
-  const lastPending = pendingTitle.at(-1);
-  const alignWithPending = (item: AmazonPdfTextItem) =>
-    !!firstPending && Math.abs(item.x - firstPending.x) <= 4 * scale;
-  const hasAlignedBottomLines =
-    !!lastPending &&
-    lastPending.y <= 60 * scale &&
-    pendingTitle.every((item, index) => {
-      if (!alignWithPending(item)) return false;
-      if (index === 0) return true;
-      const gap = pendingTitle[index - 1].y - item.y;
-      return gap >= 5 * scale && gap <= 12 * scale;
-    });
-  const possibleContinuationIndices: number[] = [];
-  const firstBodyItem = items.find(insideOrder);
   const rows: AmazonPdfTextItem[][] = [];
   for (const control of controls) {
     const row = rows.at(-1);
@@ -440,45 +423,21 @@ function collectProducts(
       for (const line of resolvedTitleLines) {
         for (const item of line.runs) usedTitleItems.add(item);
       }
-      if (
-        hasAlignedBottomLines &&
-        row === rows[0] &&
-        firstBodyItem &&
-        Math.abs(title[0].y - firstBodyItem.y) <= 2 * scale &&
-        alignWithPending(title[0])
-      ) {
-        possibleContinuationIndices.push(order.products.length);
-      }
       order.products.push(resolvedTitleLines.map(line => line.text).join(' '));
     }
   }
-  if (pendingTitle.length) {
-    if (possibleContinuationIndices.length === 1) {
-      const index = possibleContinuationIndices[0];
-      order.products[index] =
-        `${pendingTitle.map(item => item.text).join(' ')} ${order.products[index]}`;
-    } else {
-      order.unresolvedProduct = true;
-    }
-  }
-
-  order.pendingTitle = [];
   if (order.cancelled) return;
 
-  const lastControl = controls.at(-1);
-  for (const item of items) {
-    if (
-      !insideOrder(item) ||
-      purchaseControlRuns.has(item) ||
-      usedTitleItems.has(item)
-    ) {
-      continue;
-    }
-    if (!lastControl || item.y < lastControl.y - 2 * scale) {
-      order.pendingTitle.push(item);
-    } else {
-      order.unresolvedProduct = true;
-    }
+  // Aligned text on the next sheet could be a new product, not this title's continuation.
+  if (
+    items.some(
+      item =>
+        insideOrder(item) &&
+        !purchaseControlRuns.has(item) &&
+        !usedTitleItems.has(item),
+    )
+  ) {
+    order.unresolvedProduct = true;
   }
 }
 
@@ -492,7 +451,6 @@ function finishOrder(order: OpenOrder): AmazonPdfOrderObservation {
     total &&
     /[1-9]/.test(total) &&
     !order.unresolvedProduct &&
-    !order.pendingTitle.length &&
     order.products.length > 0
   ) {
     status = 'valid';
@@ -569,7 +527,6 @@ export function parseAmazonPdfPages(
         cancelled: false,
         unresolvedProduct: false,
         products: [],
-        pendingTitle: [],
       };
       const nextHeader = headers[index + 1];
       const lowerBound = nextHeader

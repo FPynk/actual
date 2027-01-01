@@ -214,16 +214,39 @@ describe('Amazon order-history geometry', () => {
     });
   });
 
-  it('keeps both lines of a uniquely aligned product title spanning sheets', () => {
+  it('keeps a genuine wrap unavailable when the sheet break leaves its first line without a control', () => {
     const [order] = parseAmazonPdfPages([
       [...header(120, '0000001'), text('Wireless headphones', 185, 42)],
       product('Blue edition', 185, 750),
     ]);
     expect(order).toMatchObject({
-      products: ['Wireless headphones Blue edition'],
-      status: 'valid',
+      products: ['Blue edition'],
+      status: 'invalid',
     });
   });
+
+  it.each([
+    { label: 'no ellipsis', suffix: '' },
+    { label: 'three periods', suffix: '...' },
+    { label: 'a Unicode ellipsis', suffix: '…' },
+  ])(
+    'does not merge a title ending with $label into the next product when its control is missing',
+    ({ suffix }) => {
+      const [order] = parseAmazonPdfPages([
+        [
+          ...header(120, '0000001'),
+          text('Wireless headphones', 185, 50),
+          text(`Blue edition${suffix}`, 185, 42),
+        ],
+        product('Electric kettle', 185, 750),
+      ]);
+      expect(order).toMatchObject({
+        orderId: '000-0000000-0000001',
+        products: ['Electric kettle'],
+        status: 'invalid',
+      });
+    },
+  );
 
   it('keeps an order unavailable when a possible title continuation cannot be associated safely', () => {
     const [order] = parseAmazonPdfPages([
