@@ -524,6 +524,8 @@ Before committing changes, ensure:
 
 Before opening a PR, agents must use `$actual-local-checks` to run the applicable local checks and report any checks that were skipped or blocked. Local results do not replace required GitHub checks.
 
+When GitHub macOS runners are unavailable, cancelled `Functional iOS App` and `mobile` build jobs are not delivery blockers unless GitHub requires them. Record both as unverified, investigate actual failures, and continue to satisfy all required checks, approvals, and applicable native verification.
+
 See [PR and Commit Rules](.github/agents/pr-and-commit-rules.md) for complete PR creation rules, including the PR description format and the GitHub comment/review/issue 🤖 prefix.
 
 ## Code Review Guidelines
