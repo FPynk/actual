@@ -158,7 +158,8 @@
   },
   "dependencies": {
     "@zip.js/zip.js": "^2.25.1",
-    "csv-parse": "^7.0.3"
+    "csv-parse": "^7.0.3",
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "@actual-app/components": "workspace:*",
