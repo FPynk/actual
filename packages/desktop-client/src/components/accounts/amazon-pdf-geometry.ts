@@ -6,17 +6,29 @@ export type AmazonPdfTextItem = {
   width?: number;
 };
 
+export type PendingAmazonPdfTitleJoin = {
+  fromPage: number;
+  productIndex: number;
+  prefix: string;
+};
+
 export type AmazonPdfOrderObservation = {
   orderId: string;
   date: string | null;
   total: string | null;
   products: string[];
-  status: 'valid' | 'cancelled' | 'invalid';
-};
+} & (
+  | { status: 'valid' | 'cancelled'; pendingTitleJoin?: never }
+  | { status: 'invalid'; pendingTitleJoin?: PendingAmazonPdfTitleJoin }
+);
 
 export class AmazonPdfLayoutError extends Error {}
 
+export const MAX_AMAZON_PDF_TITLE_FRAGMENT_LENGTH = 256;
 const MAX_AMAZON_PDF_ITEMS_PER_SHEET = 4_000;
+const PAGE_SEAM_BOTTOM_Y = 60;
+const PAGE_SEAM_TOP_Y = 700;
+const US_PRINT_PAGE_TOP_Y = 792;
 const orderIdPattern = /^\d{3}-\d{7}-\d{7}$/;
 const orderIdEvidence = /\b\d{3}-\d{7}-\d{7}\b/;
 const orderIdLabel = /^order\s*#\s*/i;
@@ -54,6 +66,10 @@ type OpenOrder = {
   cancelled: boolean;
   unresolvedProduct: boolean;
   products: string[];
+  danglingTitle?: Pick<PendingAmazonPdfTitleJoin, 'fromPage' | 'prefix'> & {
+    x: number;
+  };
+  pendingTitleJoin?: PendingAmazonPdfTitleJoin;
 };
 
 function parseOrderDate(value: string) {
@@ -320,9 +336,46 @@ function readTitleLine(
   return { text, runs };
 }
 
+function readPageEndTitle(
+  unclaimedItems: readonly AmazonPdfTextItem[],
+  claimedItems: readonly AmazonPdfTextItem[],
+  scale: number,
+  right: number,
+) {
+  const first = unclaimedItems[0];
+  if (
+    first.y > PAGE_SEAM_BOTTOM_Y ||
+    unclaimedItems.some(item => item.y < 0) ||
+    claimedItems.some(item => item.y <= first.y + 5 * scale)
+  ) {
+    return null;
+  }
+  const text: string[] = [];
+  const consumed = new Set<AmazonPdfTextItem>();
+  let previousLine: AmazonPdfTextItem | undefined;
+  for (const start of unclaimedItems) {
+    if (consumed.has(start)) continue;
+    if (Math.abs(start.x - first.x) > 4 * scale) return null;
+    if (previousLine) {
+      const gap = previousLine.y - start.y;
+      if (gap < 5 * scale || gap > 12 * scale) return null;
+    }
+    const line = readTitleLine(start, unclaimedItems, scale, right);
+    if (!line || line.runs.some(item => consumed.has(item))) return null;
+    for (const item of line.runs) consumed.add(item);
+    text.push(line.text);
+    previousLine = start;
+  }
+  const prefix = text.join(' ');
+  if (prefix.length > MAX_AMAZON_PDF_TITLE_FRAGMENT_LENGTH) return null;
+  return { x: first.x, prefix };
+}
+
 function collectProducts(
   items: readonly AmazonPdfTextItem[],
   order: OpenOrder,
+  pageNumber: number,
+  reachesPageEnd: boolean,
 ) {
   const { left, right, scale } = order.header;
   const insideOrder = (item: AmazonPdfTextItem) =>
@@ -364,6 +417,7 @@ function collectProducts(
     else rows.push([control]);
   }
   const usedTitleItems = new Set<AmazonPdfTextItem>();
+  let firstProduct: { start: AmazonPdfTextItem; index: number } | undefined;
   for (const row of rows) {
     row.sort((first, second) => first.x - second.x);
     for (const [index, control] of row.entries()) {
@@ -423,39 +477,81 @@ function collectProducts(
       for (const line of resolvedTitleLines) {
         for (const item of line.runs) usedTitleItems.add(item);
       }
+      if (row === rows[0] && row.length === 1) {
+        firstProduct = { start: title[0], index: order.products.length };
+      }
       order.products.push(resolvedTitleLines.map(line => line.text).join(' '));
     }
   }
   if (order.cancelled) return;
 
-  // Aligned text on the next sheet could be a new product, not this title's continuation.
-  if (
-    items.some(
-      item =>
-        insideOrder(item) &&
-        !purchaseControlRuns.has(item) &&
-        !usedTitleItems.has(item),
-    )
-  ) {
-    order.unresolvedProduct = true;
+  const danglingTitle = order.danglingTitle;
+  order.danglingTitle = undefined;
+  if (danglingTitle) {
+    // Page position and alignment cannot distinguish a wrapped title from two products.
+    if (
+      !order.unresolvedProduct &&
+      !order.pendingTitleJoin &&
+      danglingTitle.fromPage + 1 === pageNumber &&
+      firstProduct &&
+      firstProduct.start.y >= PAGE_SEAM_TOP_Y &&
+      firstProduct.start.y <= US_PRINT_PAGE_TOP_Y &&
+      Math.abs(firstProduct.start.x - danglingTitle.x) <= 4 * scale &&
+      order.products[firstProduct.index].length <=
+        MAX_AMAZON_PDF_TITLE_FRAGMENT_LENGTH
+    ) {
+      order.pendingTitleJoin = {
+        fromPage: danglingTitle.fromPage,
+        productIndex: firstProduct.index,
+        prefix: danglingTitle.prefix,
+      };
+    } else {
+      order.unresolvedProduct = true;
+    }
   }
+  const unclaimedItems = items.filter(
+    item =>
+      insideOrder(item) &&
+      !purchaseControlRuns.has(item) &&
+      !usedTitleItems.has(item),
+  );
+  if (!unclaimedItems.length) return;
+  const prefix =
+    reachesPageEnd &&
+    !order.unresolvedProduct &&
+    !order.pendingTitleJoin &&
+    readPageEndTitle(
+      unclaimedItems,
+      [...purchaseControlRuns, ...usedTitleItems],
+      scale,
+      right,
+    );
+  if (prefix) order.danglingTitle = { ...prefix, fromPage: pageNumber };
+  else order.unresolvedProduct = true;
 }
 
 function finishOrder(order: OpenOrder): AmazonPdfOrderObservation {
   const { orderId, date, total } = order.header;
-  let status: AmazonPdfOrderObservation['status'] = 'invalid';
-  if (order.cancelled) {
-    status = 'cancelled';
-  } else if (
-    date &&
-    total &&
-    /[1-9]/.test(total) &&
-    !order.unresolvedProduct &&
-    order.products.length > 0
+  const observation = { orderId, date, total, products: order.products };
+  if (order.cancelled) return { ...observation, status: 'cancelled' };
+  if (
+    !date ||
+    !total ||
+    !/[1-9]/.test(total) ||
+    order.unresolvedProduct ||
+    order.danglingTitle ||
+    !order.products.length
   ) {
-    status = 'valid';
+    return { ...observation, status: 'invalid' };
   }
-  return { orderId, date, total, products: order.products, status };
+  if (order.pendingTitleJoin) {
+    return {
+      ...observation,
+      status: 'invalid',
+      pendingTitleJoin: order.pendingTitleJoin,
+    };
+  }
+  return { ...observation, status: 'valid' };
 }
 
 export function parseAmazonPdfPages(
@@ -464,7 +560,8 @@ export function parseAmazonPdfPages(
   const orders: AmazonPdfOrderObservation[] = [];
   let openOrder: OpenOrder | undefined;
 
-  for (const page of pages) {
+  for (const [pageIndex, page] of pages.entries()) {
+    const pageNumber = pageIndex + 1;
     if (page.length > MAX_AMAZON_PDF_ITEMS_PER_SHEET) {
       throw new AmazonPdfLayoutError(
         'A sheet contains too many Amazon order text items.',
@@ -500,7 +597,7 @@ export function parseAmazonPdfPages(
       : items;
     if (openOrder) {
       const priorProductCount = openOrder.products.length;
-      collectProducts(continuation, openOrder);
+      collectProducts(continuation, openOrder, pageNumber, !firstHeader);
       if (!firstHeader && priorProductCount === openOrder.products.length) {
         throw new AmazonPdfLayoutError(
           'A sheet has neither an Amazon order header nor identifiable continuation products.',
@@ -537,6 +634,8 @@ export function parseAmazonPdfPages(
           item => item.y < header.y - 14 * header.scale && item.y > lowerBound,
         ),
         openOrder,
+        pageNumber,
+        !nextHeader,
       );
     }
   }

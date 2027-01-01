@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AmazonPdfLayoutError,
+  MAX_AMAZON_PDF_TITLE_FRAGMENT_LENGTH,
   parseAmazonPdfPages,
 } from './amazon-pdf-geometry';
 import type { AmazonPdfTextItem } from './amazon-pdf-geometry';
@@ -222,6 +223,11 @@ describe('Amazon order-history geometry', () => {
     expect(order).toMatchObject({
       products: ['Blue edition'],
       status: 'invalid',
+      pendingTitleJoin: {
+        fromPage: 1,
+        productIndex: 0,
+        prefix: 'Wireless headphones',
+      },
     });
   });
 
@@ -245,6 +251,10 @@ describe('Amazon order-history geometry', () => {
         products: ['Electric kettle'],
         status: 'invalid',
       });
+      // These geometries cannot distinguish a true wrap from a missing control.
+      expect(order.pendingTitleJoin?.prefix).toBe(
+        `Wireless headphones Blue edition${suffix}`,
+      );
     },
   );
 
@@ -257,6 +267,145 @@ describe('Amazon order-history geometry', () => {
       orderId: '000-0000000-0000001',
       status: 'invalid',
     });
+    expect(order.pendingTitleJoin).toBeUndefined();
+  });
+
+  it('records the actual page and product indices when earlier products were complete', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(600, '0000001'), ...product('Mug', 185, 550)],
+      [...product('Notebook', 185, 750), text('Wireless headphones', 185, 42)],
+      product('Blue edition', 185, 750),
+    ]);
+    expect(order.products).toEqual(['Mug', 'Notebook', 'Blue edition']);
+    expect(order.pendingTitleJoin).toEqual({
+      fromPage: 2,
+      productIndex: 2,
+      prefix: 'Wireless headphones',
+    });
+  });
+
+  it.each([
+    { label: 'before the page edge', first: [text('Headphones', 185, 86)] },
+    {
+      label: 'alongside another unclaimed product',
+      first: [text('Headphones', 185, 42), text('Mug', 245, 42)],
+    },
+    {
+      label: 'after a malformed earlier purchase control',
+      first: [text('Buy it', 203, 75, 5), text('Headphones', 185, 42)],
+    },
+    {
+      label: 'with an overlong prefix',
+      first: [
+        text('x'.repeat(MAX_AMAZON_PDF_TITLE_FRAGMENT_LENGTH + 1), 185, 42),
+      ],
+    },
+  ])('does not offer a join $label', ({ first }) => {
+    const [order] = parseAmazonPdfPages([
+      [...header(120, '0000001'), ...first],
+      product('Blue edition', 185, 750),
+    ]);
+    expect(order.status).toBe('invalid');
+    expect(order.pendingTitleJoin).toBeUndefined();
+  });
+
+  it.each([
+    {
+      label: 'with two adjacent controlled products',
+      continuation: [
+        ...product('Blue edition', 185, 750),
+        ...product('Mug', 245, 750),
+      ],
+    },
+    {
+      label: 'without a suffix control',
+      continuation: [text('Blue edition', 185, 750)],
+    },
+    {
+      label: 'below the page edge',
+      continuation: product('Blue edition', 185, 690),
+    },
+    {
+      label: 'with an overlong suffix',
+      continuation: product(
+        'x'.repeat(MAX_AMAZON_PDF_TITLE_FRAGMENT_LENGTH + 1),
+        185,
+        750,
+      ),
+    },
+    {
+      label: 'with a separate unclaimed later item',
+      continuation: [
+        ...product('Blue edition', 185, 750),
+        text('Lost control', 185, 690),
+      ],
+    },
+  ])('does not offer a join $label', ({ continuation }) => {
+    const [order, nextOrder] = parseAmazonPdfPages([
+      [...header(120, '0000001'), text('Headphones', 185, 42)],
+      [
+        ...continuation,
+        ...header(650, '0000002'),
+        ...product('Kettle', 185, 600),
+      ],
+    ]);
+    expect(order.status).toBe('invalid');
+    expect(order.pendingTitleJoin).toBeUndefined();
+    expect(nextOrder).toMatchObject({ status: 'valid', products: ['Kettle'] });
+  });
+
+  it('never borrows the first product below a new order header on the next page', () => {
+    const [order, nextOrder] = parseAmazonPdfPages([
+      [...header(120, '0000001'), text('Headphones', 185, 42)],
+      [...header(780, '0000002'), ...product('Blue edition', 185, 750)],
+    ]);
+    expect(order.status).toBe('invalid');
+    expect(order.pendingTitleJoin).toBeUndefined();
+    expect(nextOrder).toMatchObject({
+      orderId: '000-0000000-0000002',
+      status: 'valid',
+      products: ['Blue edition'],
+    });
+  });
+
+  it('does not offer a join when the file ends before the suffix', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(120, '0000001'), text('Headphones', 185, 42)],
+    ]);
+    expect(order.status).toBe('invalid');
+    expect(order.pendingTitleJoin).toBeUndefined();
+  });
+
+  it('does not offer a join when a second seam would also need review', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(120, '0000001'), text('Headphones', 185, 42)],
+      [...product('Blue edition', 185, 750), text('Notebook', 185, 42)],
+      product('Large edition', 185, 750),
+    ]);
+    expect(order.status).toBe('invalid');
+    expect(order.pendingTitleJoin).toBeUndefined();
+  });
+
+  it.each([
+    { date: 'February 31, 2000' },
+    { total: '$0.00' },
+    { total: '-$11.00' },
+  ])('does not offer a join for invalid order fields (%j)', fields => {
+    const [order] = parseAmazonPdfPages([
+      [...header(120, '0000001', fields), text('Headphones', 185, 42)],
+      product('Blue edition', 185, 750),
+    ]);
+    expect(order.status).toBe('invalid');
+    expect(order.pendingTitleJoin).toBeUndefined();
+  });
+
+  it('keeps cancellation sticky when the order otherwise has a reviewable seam', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(120, '0000001'), text('Headphones', 185, 42)],
+      [...product('Blue edition', 185, 750), text('Cancelled', 115, 700)],
+    ]);
+    expect(order.status).toBe('cancelled');
+    expect(order.pendingTitleJoin).toBeUndefined();
   });
 
   it.each([

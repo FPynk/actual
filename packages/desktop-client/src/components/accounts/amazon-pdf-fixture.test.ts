@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { expect, it, vi } from 'vitest';
 
+import { reconcileAmazonPdfOrders } from './amazon-pdf-batch';
 import { extractAmazonPdfText } from './amazon-pdf-extraction';
 import { parseAmazonPdfPages } from './amazon-pdf-geometry';
 
@@ -26,7 +27,7 @@ async function extractSyntheticOrderHistory(
   return extractAmazonPdfText(file, new AbortController().signal);
 }
 
-it('fails closed on an ambiguous title genuinely split between PDF pages', async () => {
+it('restores a split PDF title under its original order only after confirmation', async () => {
   const pages = await extractSyntheticOrderHistory(
     'synthetic-amazon-wrapped-title.pdf',
   );
@@ -34,11 +35,17 @@ it('fails closed on an ambiguous title genuinely split between PDF pages', async
     pages[0].some(item => item.text.trim() === 'Item 04' && item.y < 60),
   ).toBe(true);
   expect(pages[1].some(item => item.text.trim() === 'continuation')).toBe(true);
-  expect(parseAmazonPdfPages(pages)).toEqual(
+  const observations = parseAmazonPdfPages(pages);
+  expect(observations).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         orderId: '000-0000000-0000004',
         status: 'invalid',
+        pendingTitleJoin: {
+          fromPage: 1,
+          productIndex: 0,
+          prefix: 'Item 04 Variant',
+        },
       }),
       expect.objectContaining({
         orderId: '000-0000000-0000003',
@@ -50,6 +57,25 @@ it('fails closed on an ambiguous title genuinely split between PDF pages', async
       }),
     ]),
   );
+  const before = reconcileAmazonPdfOrders(observations, 'USD');
+  expect(before.orders.map(order => order.orderId)).not.toContain(
+    '000-0000000-0000004',
+  );
+  expect(before.pendingTitleJoins).toEqual([
+    {
+      fileIndex: 0,
+      orderId: '000-0000000-0000004',
+      fromPage: 1,
+      productIndex: 0,
+      prefix: 'Item 04 Variant',
+      suffix: 'continuation Variant',
+    },
+  ]);
+  const after = before.confirmTitleJoin(before.pendingTitleJoins[0]);
+  expect(
+    after.orders.find(order => order.orderId === '000-0000000-0000004'),
+  ).toMatchObject({ products: ['Item 04 Variant continuation Variant'] });
+  expect(after.pendingTitleJoins).toEqual([]);
 });
 
 it('extracts synthetic multi-page orders and excludes incomplete and cancelled records', async () => {
