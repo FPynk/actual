@@ -226,9 +226,11 @@ function findOrderTotal(
         ? start.x - item.x - (item.width ?? 0)
         : item.x - end.x - (end.width ?? 30 * scale);
     if (Math.abs(gap) > 10 * scale) return false;
+    const accountingMarker = compactText(text);
     return (
-      /^(?:[-−–—+()]|CR|DR|[\d.,]+)$/iu.test(text) ||
-      (/^[cd]$/i.test(item.text) &&
+      /^(?:[-−–—+()]|[\d.,]+)$/u.test(text) ||
+      accountingLabels.includes(accountingMarker) ||
+      (/^[cd]$/.test(accountingMarker) &&
         readExactLineLabel(item, neighbors, scale, right, accountingLabels) !==
           null)
     );
@@ -317,12 +319,13 @@ function hasDamagedRightHeader(
   return items.some(start => {
     if (claimedIdRuns.has(start)) return false;
     let text = compactHeaderEvidence(start.text);
+    const inUpperHeaderArea =
+      start.y >= PAGE_SEAM_TOP_Y && start.y <= US_PRINT_PAGE_TOP_Y;
     const possibleMiddleGroup = /^\d{7}$/.test(text);
     const possibleClippedTail = /^\d{5}$/.test(text);
     if (
       (possibleMiddleGroup || possibleClippedTail) &&
-      start.y >= PAGE_SEAM_TOP_Y &&
-      start.y <= US_PRINT_PAGE_TOP_Y &&
+      inUpperHeaderArea &&
       headerColumns.some(({ right, scale }) => {
         const offset = (start.x - right) / scale;
         return possibleMiddleGroup
@@ -344,10 +347,26 @@ function hasDamagedRightHeader(
     if (/^-?\d{1,7}$/.test(text)) {
       const suffixColumn = headerColumns.find(
         ({ right, scale }) =>
-          start.x >= right + 35 * scale && start.x <= right + 65 * scale,
+          start.x >= right + 35 * scale &&
+          start.x <= right + (inUpperHeaderArea ? 76 : 65) * scale,
       );
       if (suffixColumn) {
-        if (/^(?:\d{6,7}|-\d{1,7})$/.test(text)) return true;
+        const { right, scale } = suffixColumn;
+        const inFullSuffixLane = start.x <= right + 65 * scale;
+        // Short unprefixed remnants need a measured endpoint near the printed ID end.
+        const endsNearIdSuffix = (item: AmazonPdfTextItem, digits: string) => {
+          if (!inUpperHeaderArea || !item.width || !/^\d{1,7}$/.test(digits)) {
+            return false;
+          }
+          const endOffset = (item.x + item.width - right) / scale;
+          return endOffset >= 66 && endOffset <= 76;
+        };
+        if (
+          (inFullSuffixLane && /^(?:\d{6,7}|-\d{1,7})$/.test(text)) ||
+          endsNearIdSuffix(start, text)
+        ) {
+          return true;
+        }
         let previous = start;
         let suffix = text;
         for (const next of adjacentLineRuns(
@@ -367,7 +386,12 @@ function hasDamagedRightHeader(
             break;
           }
           suffix += digits;
-          if (/^\d{6,7}$/.test(suffix)) return true;
+          if (
+            (inFullSuffixLane && /^\d{6,7}$/.test(suffix)) ||
+            endsNearIdSuffix(next, suffix)
+          ) {
+            return true;
+          }
           if (suffix.length > 7) break;
           previous = next;
         }

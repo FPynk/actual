@@ -484,6 +484,41 @@ describe('Amazon order-history geometry', () => {
   });
 
   it.each([
+    { digits: '0002', x: 477.78, width: 11.12 },
+    { digits: '002', x: 480.56, width: 8.34 },
+    { digits: '02', x: 483.34, width: 5.56 },
+    { digits: '2', x: 486.12, width: 2.78 },
+  ])(
+    'rejects the clipped suffix $digits when it ends in the verified ID lane',
+    ({ digits, x, width }) => {
+      expect(() =>
+        parseAmazonPdfPages([
+          [...header(600, '0000001'), ...product('Mug', 185, 550)],
+          [
+            { ...text(digits, x, 776, 5), width },
+            ...product('Kettle', 185, 750),
+          ],
+        ]),
+      ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+    },
+  );
+
+  it('does not treat the same clipped-length code well below the page header as an ID', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(600, '0000001'), ...product('Mug', 185, 550)],
+      [
+        { ...text('0002', 477.78, 690, 5), width: 11.12 },
+        ...product('Kettle', 185, 650),
+      ],
+    ]);
+    expect(order).toMatchObject({
+      orderId: '000-0000000-0000001',
+      status: 'valid',
+      products: ['Mug', 'Kettle'],
+    });
+  });
+
+  it.each([
     {
       label: 'a split trailing ID group',
       headerText: [
@@ -1132,6 +1167,8 @@ describe('Amazon order-history geometry', () => {
     },
     { label: 'an adjacent credit suffix', extra: text('CR', 200, 592) },
     { label: 'an adjacent debit suffix', extra: text('DR', 200, 592) },
+    { label: 'an adjacent spaced credit suffix', extra: text('C R', 200, 592) },
+    { label: 'an adjacent spaced debit suffix', extra: text('D R', 200, 592) },
     { label: 'a competing amount', extra: text('$12.00', 205, 592) },
   ])('rejects a positive total alongside $label', ({ extra }) => {
     const [order] = parseAmazonPdfPages([
@@ -1147,6 +1184,23 @@ describe('Amazon order-history geometry', () => {
       orderId: '000-0000000-0000001',
       total: null,
       status: 'invalid',
+    });
+  });
+
+  it('does not interpret a spaced accounting token away from the amount as its sign', () => {
+    const [order] = parseAmazonPdfPages([
+      [
+        ...header(600, '0000001').map(item =>
+          item.text === '$11.00' ? { ...item, width: 18 } : item,
+        ),
+        text('C R', 230, 592),
+        ...product('Mug', 185, 550),
+      ],
+    ]);
+    expect(order).toMatchObject({
+      orderId: '000-0000000-0000001',
+      total: '11.00',
+      status: 'valid',
     });
   });
 
