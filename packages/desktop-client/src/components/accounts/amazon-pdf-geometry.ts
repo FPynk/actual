@@ -6,6 +6,11 @@ export type AmazonPdfTextItem = {
   width?: number;
 };
 
+type NormalizedTextItem = AmazonPdfTextItem & {
+  startsWithSpace: boolean;
+  endsWithSpace: boolean;
+};
+
 type UnsegmentedAmazonPdfProductText = {
   // Insertion index among complete products; neither fragment counts as an item.
   productIndex: number;
@@ -35,6 +40,7 @@ const US_PRINT_PAGE_TOP_Y = 792;
 const orderIdPattern = /^\d{3}-\d{7}-\d{7}$/;
 const orderIdEvidence = /\b\d{3}-\d{7}-\d{7}\b/;
 const orderIdPrefixPattern = /^\d{1,3}(?:-\d{0,7}(?:-\d{0,6})?)?$/;
+const rightHeaderIdPrefix = /^\d{3}-(?:\d{4,7}|\d{7}-\d{0,6})$/;
 const orderIdLabel = /^order\s*#\s*/i;
 const placedLabel = /^order placed$/i;
 const totalLabel = /^total$/i;
@@ -202,7 +208,49 @@ function hasUnclaimedSplitOrderId(
   });
 }
 
-function findHeaders(items: readonly AmazonPdfTextItem[]) {
+function hasDamagedRightHeader(
+  items: readonly AmazonPdfTextItem[],
+  claimedIdRuns: ReadonlySet<AmazonPdfTextItem>,
+  headerColumns: readonly Header[],
+) {
+  const marker = 'order#';
+  const isHeaderEvidence = (text: string) =>
+    text.startsWith(marker) || rightHeaderIdPrefix.test(text.replace(/^#/, ''));
+  const isPossibleFragment = (text: string) =>
+    marker.startsWith(text) ||
+    text === '#' ||
+    orderIdPrefixPattern.test(text.replace(/^#/, ''));
+
+  return items.some(start => {
+    if (claimedIdRuns.has(start)) return false;
+    let text = compactText(start.text);
+    if (!isHeaderEvidence(text) && !isPossibleFragment(text)) return false;
+    const column = headerColumns.find(
+      ({ right, scale }) =>
+        start.x >= right - 4 * scale && start.x <= right + 40 * scale,
+    );
+    if (!column) return false;
+    if (isHeaderEvidence(text)) return true;
+
+    for (const next of adjacentLineRuns(
+      start,
+      items,
+      column.scale,
+      column.right + 40 * column.scale,
+    )) {
+      if (claimedIdRuns.has(next)) break;
+      text += compactText(next.text);
+      if (isHeaderEvidence(text)) return true;
+      if (!isPossibleFragment(text)) break;
+    }
+    return false;
+  });
+}
+
+function findHeaders(
+  items: readonly AmazonPdfTextItem[],
+  previousHeader?: Header,
+) {
   const markers = items.filter(item => orderIdLabel.test(item.text));
   const labels = items.filter(item => placedLabel.test(item.text));
   const standaloneIds = items.filter(item => orderIdPattern.test(item.text));
@@ -279,6 +327,11 @@ function findHeaders(items: readonly AmazonPdfTextItem[]) {
       item => orderIdEvidence.test(item.text) && !claimedIdRuns.has(item),
     ) ||
     hasUnclaimedSplitOrderId(items, claimedIdRuns) ||
+    hasDamagedRightHeader(
+      items,
+      claimedIdRuns,
+      previousHeader ? [previousHeader, ...headers] : headers,
+    ) ||
     hasSplitLabel ||
     hasUnclaimedHeaderValues(items, headers)
   ) {
@@ -298,9 +351,9 @@ function looksLikePurchaseControl(item: AmazonPdfTextItem) {
   return value.length > 0 && compactPurchaseControl.startsWith(value);
 }
 
-function adjacentLineRuns(
+function adjacentLineRuns<TextItem extends AmazonPdfTextItem>(
   start: AmazonPdfTextItem,
-  items: readonly AmazonPdfTextItem[],
+  items: readonly TextItem[],
   scale: number,
   right: number,
 ) {
@@ -347,8 +400,8 @@ function readExactLineLabel(
 }
 
 function readTitleLine(
-  start: AmazonPdfTextItem,
-  items: readonly AmazonPdfTextItem[],
+  start: NormalizedTextItem,
+  items: readonly NormalizedTextItem[],
   scale: number,
   right: number,
 ) {
@@ -357,16 +410,18 @@ function readTitleLine(
   const runs = [start];
   for (const next of adjacentLineRuns(start, items, scale, right)) {
     const gap = textRunGap(previous, next, scale);
-    // The verified columns are 56 units apart; do not absorb text near another
-    // column's start, even if it touches this run and its control is missing.
+    // The 51-unit lane separation can shrink by 4 units at either title start.
+    // Do not absorb text near the next lane even when its control is missing.
     if (
       gap === null ||
       gap > Math.min(previous.height, next.height) / 2 ||
-      next.x - start.x >= 48 * scale
+      next.x - start.x >= 43 * scale
     ) {
       return null;
     }
-    text += `${gap > 0.5 * scale ? ' ' : ''}${next.text}`;
+    const wordBoundary =
+      previous.endsWithSpace || next.startsWithSpace || gap > 0.5 * scale;
+    text += `${wordBoundary ? ' ' : ''}${next.text}`;
     previous = next;
     runs.push(next);
   }
@@ -374,7 +429,7 @@ function readTitleLine(
 }
 
 function readPageEndProductText(
-  unclaimedItems: readonly AmazonPdfTextItem[],
+  unclaimedItems: readonly NormalizedTextItem[],
   claimedItems: readonly AmazonPdfTextItem[],
   scale: number,
   right: number,
@@ -407,7 +462,7 @@ function readPageEndProductText(
 }
 
 function collectProducts(
-  items: readonly AmazonPdfTextItem[],
+  items: readonly NormalizedTextItem[],
   order: OpenOrder,
   pageNumber: number,
   reachesPageEnd: boolean,
@@ -609,7 +664,12 @@ export function parseAmazonPdfPages(
     }
     const items = page
       .filter(item => item.text.trim())
-      .map(item => ({ ...item, text: item.text.trim().replace(/\s+/g, ' ') }))
+      .map(item => ({
+        ...item,
+        text: item.text.trim().replace(/\s+/g, ' '),
+        startsWithSpace: /^\s/.test(item.text),
+        endsWithSpace: /\s$/.test(item.text),
+      }))
       .sort((first, second) => second.y - first.y || first.x - second.x);
     if (
       !items.length ||
@@ -625,7 +685,7 @@ export function parseAmazonPdfPages(
         'A sheet has no readable Amazon order text.',
       );
     }
-    const headers = findHeaders(items);
+    const headers = findHeaders(items, openOrder?.header);
     const firstHeader = headers[0];
     if (!openOrder && !firstHeader) {
       throw new AmazonPdfLayoutError(

@@ -189,6 +189,67 @@ describe('Amazon order-history geometry', () => {
     },
   );
 
+  it.each([
+    {
+      label: 'an ID prefix',
+      damagedMarker: [{ ...text('000-0000000-', 418, 776), width: 43 }],
+    },
+    {
+      label: 'an ID prefix with missing digits and separator',
+      damagedMarker: [text('000-00000', 418, 776)],
+    },
+    {
+      label: 'a hash and an ID prefix',
+      damagedMarker: [
+        text('#', 418, 776, 5),
+        text('000-0000000-', 423, 776, 5),
+      ],
+    },
+    {
+      label: 'a fragmented marker and partial ID',
+      damagedMarker: [
+        text('Ord', 418, 776, 5),
+        text('er #', 429, 776, 5),
+        text('000-0000000-', 445, 776, 5),
+      ],
+    },
+    {
+      label: 'a fragmented marker without an ID',
+      damagedMarker: [
+        text('Ord', 418, 776, 5),
+        text('er', 429, 776, 5),
+        text('#', 436, 776, 5),
+      ],
+    },
+  ])(
+    'does not attribute the next sheet to the prior order when only $label survives',
+    ({ damagedMarker }) => {
+      expect(() =>
+        parseAmazonPdfPages([
+          [...header(120, '0000001'), text('Wireless headphones', 185, 42)],
+          [...damagedMarker, ...product('Electric kettle', 185, 750)],
+        ]),
+      ).toThrow(AmazonPdfLayoutError);
+    },
+  );
+
+  it('does not interpret a product code or unrelated page text as a damaged right-side header', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(120, '0000001'), ...product('Mug', 185, 70)],
+      [
+        text('2024', 418, 776),
+        text('Order details', 418, 765),
+        text('000-0000000-', 521, 765),
+        ...product('000-0000000-', 185, 750),
+      ],
+    ]);
+    expect(order).toMatchObject({
+      status: 'valid',
+      orderId: '000-0000000-0000001',
+      products: ['Mug', '000-0000000-'],
+    });
+  });
+
   it('rejects an unrelated sheet after a valid Amazon order', () => {
     expect(() =>
       parseAmazonPdfPages([
@@ -248,6 +309,37 @@ describe('Amazon order-history geometry', () => {
       },
     });
   });
+
+  it.each([
+    {
+      first: 'Wireless ',
+      second: 'headphones',
+      expected: 'Wireless headphones',
+    },
+    {
+      first: 'Wireless',
+      second: ' headphones',
+      expected: 'Wireless headphones',
+    },
+    { first: 'Head', second: 'phones', expected: 'Headphones' },
+  ])(
+    'preserves the original word boundary in touching runs: "$first" and "$second"',
+    ({ first, second, expected }) => {
+      const [order] = parseAmazonPdfPages([
+        [
+          ...header(120, '0000001'),
+          { ...text(first, 185, 42), width: 31 },
+          text(second, 216, 42),
+        ],
+        product('Blue edition', 185, 750),
+      ]);
+      expect(order.unsegmentedProductText).toEqual({
+        productIndex: 0,
+        before: expected,
+        after: 'Blue edition',
+      });
+    },
+  );
 
   it('preserves the full text of both fragments beyond the old preview length', () => {
     const before = 'x'.repeat(300);
@@ -493,6 +585,32 @@ describe('Amazon order-history geometry', () => {
       ]);
       expect(complete).toMatchObject({
         products: ['Synthetic mug', 'Electric kettle'],
+        status: 'valid',
+      });
+    },
+  );
+
+  it.each([181, 185])(
+    'does not absorb the adjacent product at x=%i within the title alignment tolerance',
+    rightTitleX => {
+      const page = [
+        text('Order placed', 115, 600, 5),
+        text('February 29, 2000', 115, 592),
+        text('Total', 181, 600, 5),
+        text('$11.00', 181, 592),
+        text('Order # 000-0000000-0000001', 418, 600, 5.2),
+        { ...text('Wireless headphones', 138, 550), width: 45 },
+        text('Buy it again', 152, 530, 5),
+        { ...text('Electric kettle', rightTitleX, 550), width: 55 },
+      ];
+      const [incomplete] = parseAmazonPdfPages([page]);
+      expect(incomplete.status).toBe('invalid');
+      expect(incomplete.products.join(' ')).not.toContain('Electric kettle');
+      const [complete] = parseAmazonPdfPages([
+        [...page, text('Buy it again', 203, 530, 5)],
+      ]);
+      expect(complete).toMatchObject({
+        products: ['Wireless headphones', 'Electric kettle'],
         status: 'valid',
       });
     },
