@@ -103,6 +103,17 @@ function readMinorUnits(value: string, currency: string) {
   return Number.isSafeInteger(amount) ? amount : NaN;
 }
 
+function readActualAmount(value: string, currency: string) {
+  const minorUnits = readMinorUnits(value, currency);
+  if (!Number.isSafeInteger(minorUnits)) return NaN;
+  const scaleDifference = 2 - getDecimalPlaces(currency);
+  const amount =
+    scaleDifference >= 0
+      ? minorUnits * 10 ** scaleDifference
+      : minorUnits / 10 ** -scaleDifference;
+  return Number.isSafeInteger(amount) ? amount : NaN;
+}
+
 function collectOrders(data: AmazonMatchingData) {
   const orders = new Map<
     string,
@@ -129,7 +140,7 @@ function collectOrders(data: AmazonMatchingData) {
       orders.set(key, {
         orderId: order.orderId,
         currency,
-        amount: readMinorUnits(order.total ?? '', currency),
+        amount: readActualAmount(order.total ?? '', currency),
         products: [...order.products],
         lineTotals: [],
         orderDates: new Set(order.date ? [order.date] : []),
