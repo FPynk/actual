@@ -268,6 +268,18 @@ it.each([
     x: 442.66,
     width: 4.70626467,
   },
+  {
+    label: 'digits on both sides of the first separator',
+    text: '00-000',
+    x: 439.883724544,
+    width: 16.127849078,
+  },
+  {
+    label: 'digits on both sides of the second separator',
+    text: '000000-00',
+    x: 448.78,
+    width: 23.89,
+  },
 ])(
   'rejects $label on a lower header row without treating a sidebar number as one',
   async ({ text, x, width }) => {

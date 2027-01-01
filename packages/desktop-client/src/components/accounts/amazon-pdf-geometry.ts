@@ -53,6 +53,7 @@ const PAGE_SEAM_BOTTOM_Y = 60;
 const PAGE_SEAM_TOP_Y = 700;
 const US_PRINT_PAGE_TOP_Y = 792;
 const orderIdPattern = /^\d{3}-\d{7}-\d{7}$/;
+const orderIdDigitShape = '000-0000000-0000000';
 const orderIdEvidence = /\b\d{3}-\d{7}-\d{7}\b/;
 const orderIdPrefixPattern = /^\d{1,3}(?:-\d{0,7}(?:-\d{0,6})?)?$/;
 const rightHeaderIdPrefix = /^\d{3}-(?:\d{0,7}|\d{7}-\d{0,6})$/;
@@ -331,19 +332,19 @@ function hasDamagedRightHeader(
   return items.some(start => {
     if (claimedIdRuns.has(start)) return false;
     const text = compactHeaderEvidence(start.text);
-    const digits = /^-?(\d{1,7})-?$/.exec(text)?.[1];
+    const digitCount = text.replaceAll('-', '').length;
     const width = start.width;
     // Measured remnants can survive anywhere in the numeric ID field, not just at its end.
     if (
-      digits &&
+      digitCount &&
+      orderIdDigitShape.includes(text.replace(/\d/g, '0')) &&
       width &&
       width > 0 &&
       Number.isFinite(width) &&
       headerColumns.some(({ idLaneX, idEnd, scale }) => {
         if (idEnd === undefined) return false;
-        const dashWidth =
-          (Number(text.startsWith('-')) + Number(text.endsWith('-'))) * 1.65;
-        const digitWidth = (width / scale - dashWidth) / digits.length;
+        const dashWidth = (text.length - digitCount) * 1.65;
+        const digitWidth = (width / scale - dashWidth) / digitCount;
         return (
           start.x >= Math.max(idLaneX + 18 * scale, idEnd - 54 * scale) &&
           start.x + width <= idEnd + 2 * scale &&
