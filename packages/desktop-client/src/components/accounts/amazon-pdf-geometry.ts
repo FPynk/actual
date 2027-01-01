@@ -462,14 +462,24 @@ function collectProducts(
     }
   }
 
+  order.pendingTitle = [];
+  if (order.cancelled) return;
+
   const lastControl = controls.at(-1);
-  order.pendingTitle = order.cancelled
-    ? []
-    : items.filter(
-        item =>
-          insideOrder(item) &&
-          (!lastControl || item.y < lastControl.y - 2 * scale),
-      );
+  for (const item of items) {
+    if (
+      !insideOrder(item) ||
+      purchaseControlRuns.has(item) ||
+      usedTitleItems.has(item)
+    ) {
+      continue;
+    }
+    if (!lastControl || item.y < lastControl.y - 2 * scale) {
+      order.pendingTitle.push(item);
+    } else {
+      order.unresolvedProduct = true;
+    }
+  }
 }
 
 function finishOrder(order: OpenOrder): AmazonPdfOrderObservation {

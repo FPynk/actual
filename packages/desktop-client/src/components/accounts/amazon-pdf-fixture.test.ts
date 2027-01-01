@@ -10,7 +10,7 @@ vi.hoisted(() => {
   Object.assign(globalThis, { DOMMatrix: class DOMMatrix {} });
 });
 
-it('extracts synthetic multi-page orders and excludes incomplete and cancelled records', async () => {
+async function extractSyntheticOrderHistory() {
   const workerModule = 'pdfjs-dist/legacy/build/pdf.worker.mjs';
   const worker = await import(/* @vite-ignore */ workerModule);
   Object.assign(globalThis, { pdfjsWorker: worker });
@@ -24,7 +24,11 @@ it('extracts synthetic multi-page orders and excludes incomplete and cancelled r
     size: bytes.length,
     arrayBuffer: async () => Uint8Array.from(bytes).buffer,
   } as File;
-  const pages = await extractAmazonPdfText(file, new AbortController().signal);
+  return extractAmazonPdfText(file, new AbortController().signal);
+}
+
+it('extracts synthetic multi-page orders and excludes incomplete and cancelled records', async () => {
+  const pages = await extractSyntheticOrderHistory();
   const observations = parseAmazonPdfPages(pages);
   expect(observations).toEqual(
     expect.arrayContaining([
@@ -82,3 +86,34 @@ it('extracts synthetic multi-page orders and excludes incomplete and cancelled r
   );
   expect(observations).toHaveLength(7);
 });
+
+it.each([
+  { product: 'Item 06', x: 203, y: 585 },
+  { product: 'Item 07', x: 152, y: 411 },
+])(
+  'excludes an order when the visible title of $product has no purchase control',
+  async ({ x, y }) => {
+    const [firstPage, secondPage] = await extractSyntheticOrderHistory();
+    const damagedPage = secondPage.filter(
+      item =>
+        item.text.trim() !== 'Buy it again' ||
+        Math.abs(item.x - x) > 1 ||
+        Math.abs(item.y - y) > 1,
+    );
+    expect(damagedPage).toHaveLength(secondPage.length - 1);
+    const orders = parseAmazonPdfPages([firstPage, damagedPage]);
+    expect(orders).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          orderId: '000-0000000-0000005',
+          status: 'invalid',
+        }),
+        expect.objectContaining({
+          orderId: '000-0000000-0000006',
+          status: 'valid',
+          products: ['Item 10 Variant...'],
+        }),
+      ]),
+    );
+  },
+);
