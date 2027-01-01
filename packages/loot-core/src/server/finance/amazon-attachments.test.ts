@@ -420,7 +420,7 @@ test('rejects an order attached in another account and a changed payee name', as
   expect((await db.getTransaction('one')).notes).toBe('personal');
 });
 
-test.each([']', '', ')'])(
+test.each([']', '', ')', '] See also 112-0000000-0000002'])(
   'rejects an order whose malformed wrapped marker belongs to another account: %s',
   async suffix => {
     const orderId = '112-0000000-0000001';

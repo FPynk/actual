@@ -154,7 +154,7 @@ function scanAmazonNoteMarkers(notes: string) {
         const continuation = notes
           .slice(match.index + line.length)
           .match(
-            /^(?:\r\n|\r|\n)[ \t]*(\d{3}-\d{7}-\d{7})[\]),;.:/]?[ \t]*(?=\r|\n|$)/,
+            /^(?:\r\n|\r|\n)[ \t]*(\d{3}-\d{7}-\d{7})[ \t]*(?:\]|[),;.:/]?[ \t]*(?=\r|\n|$))/,
           );
         if (continuation) {
           (openerKind === 'order' ? purchaseOrderIds : refundOrderIds).add(

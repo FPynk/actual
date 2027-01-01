@@ -329,6 +329,7 @@ describe('matchAmazonTransactions', () => {
     'hash-prefix',
     'wrapped',
     'wrapped-missing-bracket',
+    'wrapped-with-trailing-text',
   ])(
     'does not reuse an order found in a malformed Notes marker on another account: %s',
     marker => {
@@ -356,8 +357,8 @@ describe('matchAmazonTransactions', () => {
               ? `[Amazon Order: ${orderId})`
               : marker === 'missing-colon'
                 ? `[Amazon Order ${orderId}]`
-                : marker === 'wrapped' || marker === 'wrapped-missing-bracket'
-                  ? `[Amazon Order:\n${orderId}${marker === 'wrapped' ? ']' : ''}\n- Synthetic item\n[/Amazon]`
+                : marker.startsWith('wrapped')
+                  ? `[Amazon Order:\n${orderId}${marker === 'wrapped-missing-bracket' ? '' : ']'}${marker === 'wrapped-with-trailing-text' ? ' See also 111-0000000-0000002' : ''}\n- Synthetic item\n[/Amazon]`
                   : `[Amazon Order: #${orderId}]`,
         },
       ]);

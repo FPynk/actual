@@ -313,11 +313,47 @@ describe('Amazon purchase ownership', () => {
     expect(index.purchaseOwners.has('112-0000000-0000001')).toBe(false);
   });
 
+  it.each(['\n', '\r\n'])(
+    'reserves only the bracketed wrapped ID when prose follows: %s',
+    newline => {
+      const first = '112-0000000-0000001';
+      const second = '112-0000000-0000002';
+      const index = buildAmazonNotesIndex([
+        {
+          id: 'purchase',
+          notes: `[Amazon Order:${newline}${first}] See also ${second}${newline}[/Amazon]`,
+        },
+        {
+          id: 'refund',
+          notes: `[Amazon Refund:${newline}${first}] See also ${second}${newline}[/Amazon]`,
+        },
+      ]);
+      expect(index.purchaseOwners.get(first)).toEqual(new Set(['purchase']));
+      expect(index.unresolvedRefundOrderIds.has(first)).toBe(true);
+      expect(index.purchaseOwners.has(second)).toBe(false);
+      expect(index.unresolvedRefundOrderIds.has(second)).toBe(false);
+    },
+  );
+
+  it('reserves a wrapped ID with whitespace before its closing bracket', () => {
+    const index = buildAmazonNotesIndex([
+      {
+        id: 'owner',
+        notes:
+          '[Amazon Order:\n112-0000000-0000001  ] See also 112-0000000-0000002\n[/Amazon]',
+      },
+    ]);
+    expect(index.purchaseOwners.get('112-0000000-0000001')).toEqual(
+      new Set(['owner']),
+    );
+    expect(index.purchaseOwners.has('112-0000000-0000002')).toBe(false);
+  });
+
   it.each([
     '[Amazon Order:\n\n112-0000000-0000001]',
     '[Amazon Order:\nOrder 112-0000000-0000001]',
     '[Amazon Order:\n112-0000000-0000001-extra]',
-    '[Amazon Order:\n112-0000000-0000001] 112-0000000-0000002]',
+    '[Amazon Order:\n112-0000000-0000001 112-0000000-0000002]',
   ])('does not guess ownership from an ambiguous continuation: %s', notes => {
     const index = buildAmazonNotesIndex([{ id: 'owner', notes }]);
     expect(index.purchaseOwners.has('112-0000000-0000001')).toBe(false);
