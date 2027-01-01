@@ -196,6 +196,10 @@ describe('Amazon order-history geometry', () => {
         { ...text('000-0000000-', 423, 776, 5), width: 43 },
         text('0000002', 467, 776, 5),
       ],
+      [
+        { ...text('er #', 427, 776, 5), width: 10 },
+        { ...text('000-0000000-0000002', 438, 776, 5), width: 42 },
+      ],
     ].map(idRuns => ({ idRuns })),
   )(
     'recovers a bare or partial-marker ID only with a corroborating placed label, date and total',
@@ -435,6 +439,74 @@ describe('Amazon order-history geometry', () => {
         ],
       ]),
     ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+  });
+
+  it.each([
+    {
+      label: 'a split trailing ID group',
+      headerText: [
+        { ...text('0000', 465, 776, 5), width: 11.12 },
+        { ...text('002', 476.12, 776, 5), width: 8.34 },
+      ],
+    },
+    {
+      label: 'a clipped six-digit trailing ID group',
+      headerText: [{ ...text('000002', 468, 776, 5), width: 16.68 }],
+    },
+    {
+      label: 'a clipped opening marker',
+      headerText: [text('Ord', 418, 776, 5)],
+    },
+  ])(
+    'rejects $label instead of assigning the next product to the prior order',
+    ({ headerText }) => {
+      expect(() =>
+        parseAmazonPdfPages([
+          [...header(600, '0000001'), ...product('Mug', 185, 550)],
+          [...headerText, ...product('Kettle', 185, 750)],
+        ]),
+      ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+    },
+  );
+
+  it('does not assemble isolated short numbers with a large gap into an ID fragment', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(600, '0000001'), ...product('Mug', 185, 550)],
+      [
+        { ...text('0000', 465, 776, 5), width: 11.12 },
+        { ...text('002', 488, 776, 5), width: 8.34 },
+        ...product('Kettle', 185, 750),
+      ],
+    ]);
+    expect(order).toMatchObject({
+      orderId: '000-0000000-0000001',
+      status: 'valid',
+      products: ['Mug', 'Kettle'],
+    });
+  });
+
+  it('rejects a surviving top-of-sheet Total label in the verified total column', () => {
+    expect(() =>
+      parseAmazonPdfPages([
+        [...header(600, '0000001'), ...product('Mug', 185, 550)],
+        [
+          { ...text('Total', 181, 776, 5), width: 13 },
+          ...product('Kettle', 184, 767),
+        ],
+      ]),
+    ).toThrow(expect.objectContaining({ code: 'ambiguous-header' }));
+  });
+
+  it('keeps controlled product text named Total away from the known header column', () => {
+    const [order] = parseAmazonPdfPages([
+      [...header(600, '0000001'), ...product('Mug', 185, 550)],
+      product('Total', 185, 750),
+    ]);
+    expect(order).toMatchObject({
+      orderId: '000-0000000-0000001',
+      status: 'valid',
+      products: ['Mug', 'Total'],
+    });
   });
 
   it.each([
@@ -1008,6 +1080,10 @@ describe('Amazon order-history geometry', () => {
 
   it.each([
     { label: 'a detached minus sign', extra: text('-', 176, 592) },
+    {
+      label: 'an adjacent fullwidth minus suffix',
+      extra: text('－', 200, 592),
+    },
     {
       label: 'a detached minus sign with a nine-point gap',
       extra: { ...text('-', 170, 592), width: 2 },

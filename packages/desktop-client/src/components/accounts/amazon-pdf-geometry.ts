@@ -83,6 +83,7 @@ type Header = {
   left: number;
   right: number;
   scale: number;
+  totalLabelX?: number;
   date: string | null;
   total: string | null;
 };
@@ -216,7 +217,8 @@ function findOrderTotal(
       Math.abs(item.y - start.y) <= 2 * scale,
   );
   const hasAmbiguousTotal = neighbors.some(item => {
-    if (/^(?:[+\-−–—(]?\s*[$€£¥]\s*\d|\d+[.,]\d{2}$)/u.test(item.text)) {
+    const text = item.text.replace(/\uFF0D/gu, '-');
+    if (/^(?:[+\-−–—(]?\s*[$€£¥]\s*\d|\d+[.,]\d{2}$)/u.test(text)) {
       return true;
     }
     const gap =
@@ -225,7 +227,7 @@ function findOrderTotal(
         : item.x - end.x - (end.width ?? 30 * scale);
     if (Math.abs(gap) > 10 * scale) return false;
     return (
-      /^(?:[-−–—+()]|CR|DR|[\d.,]+)$/iu.test(item.text) ||
+      /^(?:[-−–—+()]|CR|DR|[\d.,]+)$/iu.test(text) ||
       (/^[cd]$/i.test(item.text) &&
         readExactLineLabel(item, neighbors, scale, right, accountingLabels) !==
           null)
@@ -315,12 +317,46 @@ function hasDamagedRightHeader(
   return items.some(start => {
     if (claimedIdRuns.has(start)) return false;
     let text = compactHeaderEvidence(start.text);
-    // A trailing ID group can survive extraction farther right than the marker.
-    if (/^(?:\d{7}|-\d{1,7})$/.test(text)) {
-      return headerColumns.some(
+    if (
+      /^(?:ord|orde)$/.test(text) &&
+      headerColumns.some(
+        ({ right, scale }) => Math.abs(start.x - right) <= 4 * scale,
+      )
+    ) {
+      return true;
+    }
+    // A clipped or split trailing group can survive farther right than the marker.
+    if (/^-?\d{1,7}$/.test(text)) {
+      const suffixColumn = headerColumns.find(
         ({ right, scale }) =>
           start.x >= right + 35 * scale && start.x <= right + 65 * scale,
       );
+      if (suffixColumn) {
+        if (/^(?:\d{6,7}|-\d{1,7})$/.test(text)) return true;
+        let previous = start;
+        let suffix = text;
+        for (const next of adjacentLineRuns(
+          start,
+          items,
+          suffixColumn.scale,
+          suffixColumn.right + 80 * suffixColumn.scale,
+        )) {
+          const gap = textRunGap(previous, next, suffixColumn.scale);
+          const digits = compactHeaderEvidence(next.text);
+          if (
+            claimedIdRuns.has(next) ||
+            gap === null ||
+            gap > 2 * suffixColumn.scale ||
+            !/^\d{1,6}$/.test(digits)
+          ) {
+            break;
+          }
+          suffix += digits;
+          if (/^\d{6,7}$/.test(suffix)) return true;
+          if (suffix.length > 7) break;
+          previous = next;
+        }
+      }
     }
     if (!isHeaderEvidence(text) && !isPossibleFragment(text)) return false;
     const column = headerColumns.find(
@@ -436,7 +472,8 @@ function readHeaderOrderId(
   scale: number,
   left = marker.start.x,
 ) {
-  let id = marker.text.replace(/^(?:order)?#/, '');
+  let id = marker.text.replace(/^(?:order|rder|der|er|r)?#/, '');
+  const needsMeasuredMarkerGap = partialOrderIdLabel.test(marker.text) && !id;
   const runs = [...marker.runs];
   const { start } = marker;
   const right = start.x + 100 * scale;
@@ -445,6 +482,9 @@ function readHeaderOrderId(
     for (const next of adjacentLineRuns(previous, items, scale, right)) {
       if (
         (!id && next.x - start.x > 40 * scale) ||
+        (needsMeasuredMarkerGap &&
+          previous === start &&
+          textRunGap(previous, next, scale) === null) ||
         !headerRunsAreAdjacent(previous, next, scale)
       ) {
         break;
@@ -504,6 +544,7 @@ function findHeaders(
         start.x > label.x + 345 * scale ||
         !(
           text === '#' ||
+          partialOrderIdLabel.test(text) ||
           orderIdPattern.test(id) ||
           orderIdPrefixPattern.test(id)
         )
@@ -521,6 +562,7 @@ function findHeaders(
   const matchedLabels = new Set<HeaderToken>();
   const claimedIdRuns = new Set<AmazonPdfTextItem>();
   const claimedLabelRuns = new Set<AmazonPdfTextItem>();
+  const matchedTotalLabels = new Set<HeaderToken>();
   const headers: Header[] = [];
 
   for (const [
@@ -557,6 +599,8 @@ function findHeaders(
       ({ start }) =>
         sameRow(start) && start.x > label.start.x && start.x < right,
     );
+    const totalLabel = totalLabels.length === 1 ? totalLabels[0] : undefined;
+    if (totalLabel) matchedTotalLabels.add(totalLabel);
     const date =
       readHeaderValue(
         items,
@@ -566,10 +610,9 @@ function findHeaders(
         Math.min(totalLabels[0]?.start.x ?? right, label.start.x + 66 * scale),
         parseOrderDate,
       )?.value ?? null;
-    const total =
-      totalLabels.length === 1
-        ? findOrderTotal(items, totalLabels[0].start, scale, lowerBound, right)
-        : null;
+    const total = totalLabel
+      ? findOrderTotal(items, totalLabel.start, scale, lowerBound, right)
+      : null;
     if (bare && (!date || !total)) throw ambiguousHeader();
     headers.push({
       orderId: orderId.id,
@@ -577,6 +620,7 @@ function findHeaders(
       left: label.start.x,
       right,
       scale,
+      totalLabelX: totalLabel?.start.x,
       date,
       total,
     });
@@ -595,6 +639,17 @@ function findHeaders(
       ),
   );
   const headerColumns = previousHeader ? [previousHeader, ...headers] : headers;
+  const hasUnclaimedTopTotal = totals.some(
+    total =>
+      !matchedTotalLabels.has(total) &&
+      total.start.y >= PAGE_SEAM_TOP_Y &&
+      total.start.y <= US_PRINT_PAGE_TOP_Y &&
+      headerColumns.some(
+        ({ totalLabelX, scale }) =>
+          totalLabelX !== undefined &&
+          Math.abs(total.start.x - totalLabelX) <= 2 * scale,
+      ),
+  );
   if (
     matchedLabels.size !== labels.length ||
     items.some(
@@ -603,6 +658,7 @@ function findHeaders(
     hasUnclaimedSplitOrderId(items, claimedIdRuns) ||
     hasDamagedRightHeader(items, claimedIdRuns, headerColumns) ||
     hasDamagedPlacedHeader(items, claimedLabelRuns, headerColumns) ||
+    hasUnclaimedTopTotal ||
     hasUnclaimedSplitLabel ||
     hasUnclaimedHeaderValues(items, headers)
   ) {
@@ -617,7 +673,7 @@ function compactText(text: string) {
 
 function compactHeaderEvidence(text: string) {
   // Treat lookalike separators as header evidence without repairing any order ID.
-  return compactText(text).replace(/[\u2010-\u2015\u2212]/gu, '-');
+  return compactText(text).replace(/[\u2010-\u2015\u2212\uFF0D]/gu, '-');
 }
 
 function looksLikePurchaseControl(item: AmazonPdfTextItem) {
