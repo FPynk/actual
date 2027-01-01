@@ -118,9 +118,30 @@ describe('matchAmazonTransactions', () => {
     ]);
     expect(rows[1].manualOptions?.[0]).toMatchObject({
       unsegmentedProductText: sections,
-      qualifyingDate: '2026-11-29',
-      dateGapDays: 4,
+      matchDates: ['2026-11-29'],
     });
+  });
+
+  it('shares manual candidates across unmatched dates instead of cloning every order', () => {
+    const orders = Array.from({ length: 1000 }, (_, index) =>
+      item({ orderId: `order-${index}`, total: '100.00' }),
+    );
+    const charges = Array.from({ length: 500 }, (_, index) =>
+      transaction(`charge-${index}`, {
+        date: new Date(Date.UTC(2025, 0, index + 1)).toISOString().slice(0, 10),
+        amount: -1,
+      }),
+    );
+    const rows = matchAmazonTransactions(
+      charges,
+      amazonExport(orders),
+      emptyNotes,
+    );
+    expect(rows.every(row => row.status === 'unmatched')).toBe(true);
+    expect(rows[0].manualOptions).toHaveLength(1000);
+    expect(rows.every(row => row.manualOptions === rows[0].manualOptions)).toBe(
+      true,
+    );
   });
 
   it('preserves the nearest ZIP shipment date and distance as match evidence', () => {
@@ -281,6 +302,30 @@ describe('matchAmazonTransactions', () => {
       matchAmazonTransactions([transaction('here')], conflicting, emptyNotes)[0]
         .status,
     ).toBe('unmatched');
+  });
+
+  it('does not reuse an order found in a malformed Notes marker on another account', () => {
+    const orderId = '111-1234567-1234567';
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [
+          {
+            status: 'valid',
+            orderId,
+            date: '2026-11-29',
+            total: '53.11',
+            products: ['Foil'],
+          },
+        ],
+        'USD',
+      ),
+    };
+    const notes = buildAmazonNotesIndex([
+      { id: 'other-account', notes: `[Amazon Order: ${orderId})` },
+    ]);
+    const [row] = matchAmazonTransactions([transaction('charge')], data, notes);
+    expect(row).toMatchObject({ status: 'unmatched', manualOptions: [] });
   });
 
   it('qualifies only the documented, trimmed, case-insensitive displayed payees', () => {

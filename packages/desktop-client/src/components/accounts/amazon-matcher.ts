@@ -53,6 +53,7 @@ export type AmazonReviewOption = {
   currency?: string;
   lineTotals?: readonly string[];
   unsegmentedProductText?: UnsegmentedProductText;
+  matchDates?: readonly string[];
   qualifyingDate?: string;
   dateGapDays?: number;
   unknownDestination?: boolean;
@@ -301,6 +302,7 @@ export function matchAmazonTransactions(
         date: isoDay(Math.min(...(orderDays.length ? orderDays : dates))),
         products: order.products,
         lineTotals: order.lineTotals,
+        matchDates: [...new Set(dates)].map(isoDay),
         ...(order.unsegmentedProductText
           ? { unsegmentedProductText: order.unsegmentedProductText }
           : {}),
@@ -310,16 +312,6 @@ export function matchAmazonTransactions(
     ];
   });
   const availableOrdersByCurrency = new Map<string, AmazonReviewOption[]>();
-  const daysByOrder = new Map<string, number[]>();
-  for (const order of orders.values()) {
-    daysByOrder.set(JSON.stringify([order.orderId, order.currency]), [
-      ...new Set(
-        [...order.orderDates, ...order.shipDates]
-          .map(toDay)
-          .filter(Number.isFinite),
-      ),
-    ]);
-  }
   for (const option of orderOptions) {
     if (
       !option.currency ||
@@ -330,38 +322,6 @@ export function matchAmazonTransactions(
     const available = availableOrdersByCurrency.get(option.currency) ?? [];
     available.push(option);
     availableOrdersByCurrency.set(option.currency, available);
-  }
-  const manualOptionsByCurrencyAndDay = new Map<string, AmazonReviewOption[]>();
-  function manualOptionsFor(currency: string, date: string) {
-    const normalizedCurrency = normalizeCurrency(currency);
-    const transactionDay = toDay(date);
-    const key = JSON.stringify([normalizedCurrency, transactionDay]);
-    const cached = manualOptionsByCurrencyAndDay.get(key);
-    if (cached) return cached;
-    const options = (
-      availableOrdersByCurrency.get(normalizedCurrency) ?? []
-    ).map(option => {
-      const days =
-        daysByOrder.get(JSON.stringify([option.orderId, option.currency])) ??
-        [];
-      const closest = days.reduce<number | undefined>(
-        (best, day) =>
-          best === undefined ||
-          Math.abs(day - transactionDay) < Math.abs(best - transactionDay)
-            ? day
-            : best,
-        undefined,
-      );
-      return closest === undefined || !Number.isFinite(transactionDay)
-        ? option
-        : {
-            ...option,
-            qualifyingDate: isoDay(closest),
-            dateGapDays: Math.abs(closest - transactionDay),
-          };
-    });
-    manualOptionsByCurrencyAndDay.set(key, options);
-    return options;
   }
   const purchases = [...orders.values()].flatMap(order => {
     if (order.amount <= 0 || !Number.isFinite(order.amount)) return [];
@@ -655,7 +615,11 @@ export function matchAmazonTransactions(
           ...row,
           options: [],
           status: 'unmatched',
-          manualOptions: amount < 0 ? manualOptionsFor(currency, date) : [],
+          manualOptions:
+            amount < 0
+              ? (availableOrdersByCurrency.get(normalizeCurrency(currency)) ??
+                [])
+              : [],
           reason:
             amount < 0
               ? 'no-eligible-purchase'

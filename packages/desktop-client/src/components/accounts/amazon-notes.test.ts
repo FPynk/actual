@@ -244,6 +244,29 @@ describe('Amazon purchase ownership', () => {
     ).toEqual(new Set(['card-a']));
   });
 
+  it.each([')', ',', ';', '.', ':', '/'])(
+    'reserves IDs followed by malformed punctuation %s',
+    punctuation => {
+      const orderId = '112-0000000-0000001';
+      const index = buildAmazonNotesIndex([
+        { id: 'order-owner', notes: `[Amazon Order: ${orderId}${punctuation}` },
+        {
+          id: 'refund-owner',
+          notes: `[Amazon Refund: ${orderId}${punctuation}`,
+        },
+      ]);
+      expect(index.purchaseOwners.get(orderId)).toEqual(
+        new Set(['order-owner']),
+      );
+      expect(index.unresolvedRefundOrderIds.has(orderId)).toBe(true);
+      expect(
+        findAmazonPurchaseConflicts(index, [
+          { ...purchase, transactionId: 'other' },
+        ]),
+      ).toEqual(new Set(['other']));
+    },
+  );
+
   it('releases a purchase when a fresh lookup sees it was removed from Notes', () => {
     const selection = [{ ...purchase, transactionId: 'card-b' }];
     const before = buildAmazonNotesIndex([

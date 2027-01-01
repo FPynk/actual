@@ -148,11 +148,11 @@ function scanAmazonNoteMarkers(notes: string) {
     if (/^\[Amazon[ \t]+(?:Order|Refund)(?=$|[\]: \t])/i.test(trimmed)) {
       openers.push({ line, start: match.index });
       const orderId = trimmed.match(
-        /^\[Amazon[ \t]+Order[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[\] \t])/i,
+        /^\[Amazon[ \t]+Order[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[^A-Za-z0-9_-])/i,
       )?.[1];
       if (orderId) purchaseOrderIds.add(orderId);
       const refundOrderId = trimmed.match(
-        /^\[Amazon[ \t]+Refund[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[\] \t])/i,
+        /^\[Amazon[ \t]+Refund[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[^A-Za-z0-9_-])/i,
       )?.[1];
       if (refundOrderId) refundOrderIds.add(refundOrderId);
     } else if (/^\[\/Amazon(?=$|[\] \t])/i.test(trimmed)) {
