@@ -518,6 +518,26 @@ describe('Amazon order-history geometry', () => {
     });
   });
 
+  it('preserves a controlled numeric product and different-sized page text below the upper header area', () => {
+    const [order] = parseAmazonPdfPages([
+      [
+        ...header(600, '0000001').map(item =>
+          item.text.startsWith('Order #') ? { ...item, width: 71.42 } : item,
+        ),
+        ...product('Mug', 185, 550),
+      ],
+      [
+        { ...text('00', 483.66, 676.85, 9), width: 5.76 },
+        ...product('05', 185, 650),
+      ],
+    ]);
+    expect(order).toMatchObject({
+      orderId: '000-0000000-0000001',
+      status: 'valid',
+      products: ['Mug', '05'],
+    });
+  });
+
   it.each([
     {
       label: 'a split trailing ID group',

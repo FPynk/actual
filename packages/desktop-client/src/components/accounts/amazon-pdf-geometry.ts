@@ -331,6 +331,29 @@ function hasDamagedRightHeader(
   return items.some(start => {
     if (claimedIdRuns.has(start)) return false;
     const text = compactHeaderEvidence(start.text);
+    const digits = /^-?(\d{1,7})$/.exec(text)?.[1];
+    const width = start.width;
+    // Measured remnants can survive anywhere in the numeric ID field, not just at its end.
+    if (
+      digits &&
+      width &&
+      width > 0 &&
+      Number.isFinite(width) &&
+      headerColumns.some(({ idLaneX, idEnd, scale }) => {
+        if (idEnd === undefined) return false;
+        const dashWidth = text.startsWith('-') ? 1.65 : 0;
+        const digitWidth = (width / scale - dashWidth) / digits.length;
+        return (
+          start.x >= Math.max(idLaneX + 18 * scale, idEnd - 54 * scale) &&
+          start.x + width <= idEnd + 2 * scale &&
+          Math.abs(start.height - 5.2 * scale) <= 0.65 * scale &&
+          digitWidth >= 2.2 &&
+          digitWidth <= 3.4
+        );
+      })
+    ) {
+      return true;
+    }
     const inUpperHeaderArea =
       start.y >= PAGE_SEAM_TOP_Y && start.y <= US_PRINT_PAGE_TOP_Y;
     const possibleMiddleGroup = /^(?:\d{7}|-\d{1,7})$/.test(text);
@@ -363,15 +386,16 @@ function hasDamagedRightHeader(
           start.x >= idLaneX + 35 * scale &&
           start.x <= idLaneX + (inUpperHeaderArea ? 76 : 65) * scale;
         const inMeasuredLane =
+          inUpperHeaderArea &&
           idEnd !== undefined &&
           start.x >= idEnd - 38 * scale &&
           start.x <= idEnd + 6 * scale;
         if (!inCanonicalLane && !inMeasuredLane) return false;
         const inFullSuffixLane =
           inCanonicalLane && start.x <= idLaneX + 65 * scale;
-        // Off the upper header area, require a tight match between two measured ends.
+        // Near the top of a sheet, also check the nominal end when run width is unavailable.
         const endsNearIdSuffix = (item: AmazonPdfTextItem, digits: string) => {
-          if (!/^\d{1,7}$/.test(digits)) {
+          if (!inUpperHeaderArea || !/^\d{1,7}$/.test(digits)) {
             return false;
           }
           const measuredWidth =
@@ -379,17 +403,6 @@ function hasDamagedRightHeader(
               ? item.width
               : undefined;
           const lastRunDigitCount = compactHeaderEvidence(item.text).length;
-          if (!inUpperHeaderArea) {
-            if (idEnd === undefined || measuredWidth === undefined) {
-              return false;
-            }
-            const digitWidth = measuredWidth / lastRunDigitCount / scale;
-            return (
-              digitWidth >= 2 &&
-              digitWidth <= 3.5 &&
-              Math.abs(item.x + measuredWidth - idEnd) <= 2 * scale
-            );
-          }
           // Without a measured width, estimate only to reject ambiguous evidence.
           const width = measuredWidth ?? lastRunDigitCount * 2.8 * scale;
           const end = item.x + width;
