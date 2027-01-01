@@ -649,6 +649,13 @@ export function matchAmazonTransactions(
       return {
         ...row,
         options: proposals.map(proposal => proposal.option),
+        ...(amount < 0
+          ? {
+              manualOptions:
+                availableOrdersByCurrency.get(normalizeCurrency(currency)) ??
+                [],
+            }
+          : {}),
         status: reason ? 'needs-review' : 'matched',
         ...(reason ? { reason } : {}),
       };

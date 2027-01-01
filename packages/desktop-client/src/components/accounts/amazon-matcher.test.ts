@@ -270,6 +270,25 @@ describe('matchAmazonTransactions', () => {
       reason: 'purchase-conflict',
     });
     expect(row.options).toHaveLength(2);
+    expect(row.manualOptions?.map(option => option.orderId)).toEqual([
+      '111-1234567-1234567',
+      '111-1234567-7654321',
+    ]);
+  });
+
+  it('exposes the shared manual pool for a matched debit as well as an unmatched debit', () => {
+    const data = amazonExport([
+      item(),
+      item({ orderId: 'order-2', total: '70.00' }),
+    ]);
+    const rows = matchAmazonTransactions(
+      [transaction('matched'), transaction('unmatched', { amount: -1 })],
+      data,
+      emptyNotes,
+    );
+    expect(rows.map(row => row.status)).toEqual(['matched', 'unmatched']);
+    expect(rows[0].manualOptions).toBe(rows[1].manualOptions);
+    expect(rows[0].manualOptions).toHaveLength(2);
   });
 
   it('does not reuse a PDF order owned outside the scope or a conflicting PDF observation', () => {
