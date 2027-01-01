@@ -273,6 +273,46 @@ describe('Amazon purchase ownership', () => {
     expect(purchaseOnly.unresolvedRefundOrderIds.has(orderId)).toBe(false);
   });
 
+  it.each(['', ')'])(
+    'reserves a wrapped canonical ID with a missing or malformed bracket: %s',
+    suffix => {
+      const orderId = '112-0000000-0000001';
+      const purchaseNotes = `[Amazon Order:\n${orderId}${suffix}\n- Item\n[/Amazon]`;
+      const index = buildAmazonNotesIndex([
+        {
+          id: 'purchase-owner',
+          notes: purchaseNotes,
+        },
+        {
+          id: 'refund-owner',
+          notes: `[Amazon Refund:\r\n${orderId}${suffix}\r\n[/Amazon]`,
+        },
+      ]);
+      expect(index.purchaseOwners.get(orderId)).toEqual(
+        new Set(['purchase-owner']),
+      );
+      expect(index.unresolvedRefundOrderIds.has(orderId)).toBe(true);
+      expect(parseAmazonNotes(purchaseNotes).status).toBe('malformed');
+      expect(planAmazonNoteUpdate(purchaseNotes, purchase).status).toBe(
+        'malformed',
+      );
+    },
+  );
+
+  it('does not reserve a separate order mentioned after a closed opener', () => {
+    const index = buildAmazonNotesIndex([
+      {
+        id: 'owner',
+        notes:
+          '[Amazon Order: 112-0000000-0000002] See also 112-0000000-0000001\n[/Amazon]',
+      },
+    ]);
+    expect(index.purchaseOwners.get('112-0000000-0000002')).toEqual(
+      new Set(['owner']),
+    );
+    expect(index.purchaseOwners.has('112-0000000-0000001')).toBe(false);
+  });
+
   it.each([
     '[Amazon Order:\n\n112-0000000-0000001]',
     '[Amazon Order:\nOrder 112-0000000-0000001]',

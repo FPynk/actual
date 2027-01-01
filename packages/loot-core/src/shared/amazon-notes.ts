@@ -153,7 +153,9 @@ function scanAmazonNoteMarkers(notes: string) {
       if (/^\[Amazon[ \t]+(?:Order|Refund)[ \t]*:[ \t]*$/i.test(trimmed)) {
         const continuation = notes
           .slice(match.index + line.length)
-          .match(/^(?:\r\n|\r|\n)[ \t]*(\d{3}-\d{7}-\d{7})\][ \t]*(?=\r|\n|$)/);
+          .match(
+            /^(?:\r\n|\r|\n)[ \t]*(\d{3}-\d{7}-\d{7})[\]),;.:/]?[ \t]*(?=\r|\n|$)/,
+          );
         if (continuation) {
           (openerKind === 'order' ? purchaseOrderIds : refundOrderIds).add(
             continuation[1],
@@ -168,9 +170,11 @@ function scanAmazonNoteMarkers(notes: string) {
         /^\[Amazon[ \t]+Refund[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[^A-Za-z0-9_-])/i,
       )?.[1];
       if (refundOrderId) refundOrderIds.add(refundOrderId);
-      for (const id of trimmed.matchAll(
-        /(?:^|[^A-Za-z0-9_-])(\d{3}-\d{7}-\d{7})(?=$|[^A-Za-z0-9_-])/g,
-      )) {
+      for (const id of trimmed
+        .split(']', 1)[0]
+        .matchAll(
+          /(?:^|[^A-Za-z0-9_-])(\d{3}-\d{7}-\d{7})(?=$|[^A-Za-z0-9_-])/g,
+        )) {
         (openerKind === 'order' ? purchaseOrderIds : refundOrderIds).add(id[1]);
       }
     } else if (/^\[\/Amazon(?=$|[\] \t])/i.test(trimmed)) {

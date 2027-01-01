@@ -323,7 +323,13 @@ describe('matchAmazonTransactions', () => {
     ).toBe('unmatched');
   });
 
-  it.each(['punctuation', 'missing-colon', 'hash-prefix', 'wrapped'])(
+  it.each([
+    'punctuation',
+    'missing-colon',
+    'hash-prefix',
+    'wrapped',
+    'wrapped-missing-bracket',
+  ])(
     'does not reuse an order found in a malformed Notes marker on another account: %s',
     marker => {
       const orderId = '111-1234567-1234567';
@@ -350,8 +356,8 @@ describe('matchAmazonTransactions', () => {
               ? `[Amazon Order: ${orderId})`
               : marker === 'missing-colon'
                 ? `[Amazon Order ${orderId}]`
-                : marker === 'wrapped'
-                  ? `[Amazon Order:\n${orderId}]\n- Synthetic item\n[/Amazon]`
+                : marker === 'wrapped' || marker === 'wrapped-missing-bracket'
+                  ? `[Amazon Order:\n${orderId}${marker === 'wrapped' ? ']' : ''}\n- Synthetic item\n[/Amazon]`
                   : `[Amazon Order: #${orderId}]`,
         },
       ]);
@@ -363,6 +369,34 @@ describe('matchAmazonTransactions', () => {
       expect(row).toMatchObject({ status: 'unmatched', manualOptions: [] });
     },
   );
+
+  it('does not block an order only mentioned in text after another marker', () => {
+    const orderId = '111-1234567-1234567';
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [
+          {
+            status: 'valid',
+            orderId,
+            date: '2026-11-29',
+            total: '53.11',
+            products: ['Foil'],
+          },
+        ],
+        'USD',
+      ),
+    };
+    const notes = buildAmazonNotesIndex([
+      {
+        id: 'other',
+        notes: `[Amazon Order: 111-7654321-7654321] See also ${orderId}\n[/Amazon]`,
+      },
+    ]);
+    expect(
+      matchAmazonTransactions([transaction('charge')], data, notes)[0].status,
+    ).toBe('matched');
+  });
 
   it('qualifies only the documented, trimmed, case-insensitive displayed payees', () => {
     const payees = [
