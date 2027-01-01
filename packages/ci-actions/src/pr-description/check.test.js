@@ -30,7 +30,7 @@ describe('checkPrDescription', () => {
     ]);
   });
 
-  it('lets an agent fill in the description but not the human parts', () => {
+  it('lets an agent fill in the description and verified checklist items, but not the human summary', () => {
     const body = fill({ Description: 'Fix the thing.', Testing: 'Ran it.' });
     expect(checkPrDescription(body, { isAgent: true })).toEqual([]);
 
@@ -43,7 +43,7 @@ describe('checkPrDescription', () => {
       checkPrDescription(template.replace('- [ ] Release', '- [x] Release'), {
         isAgent: true,
       }),
-    ).toEqual([expect.stringContaining('Checklist')]);
+    ).toEqual([]);
   });
 
   it('ignores headings inside fenced code blocks', () => {

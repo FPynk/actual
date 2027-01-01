@@ -3,4 +3,4 @@ category: Maintenance
 authors: [FPynk]
 ---
 
-Allow agents to complete pull request templates with verified details.
+Allow agents to fill in pull request details and verified checklist items.

@@ -20,8 +20,9 @@ every heading. A hook checks the body when you create the PR through the
 GitHub MCP tool, and CI checks it on the PR itself however it was created.
 
 Agents may fill in the PR template with accurate descriptions, testing evidence,
-and checklist items. Only check items that have been verified. The completed
-Description and Testing sections must total at most 150 words.
+and checklist items; the Human Summary remains for the human author. Only check
+items that have been verified. The completed Description and Testing sections
+must total at most 150 words.
 
 ### Proof is mandatory
 
