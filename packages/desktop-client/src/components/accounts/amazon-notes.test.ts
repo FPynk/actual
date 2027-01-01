@@ -279,6 +279,36 @@ describe('Amazon purchase ownership', () => {
     expect(index.purchaseOwners.has('ordinary-text')).toBe(false);
   });
 
+  it.each([': #', ' #', '#'])(
+    'reserves canonical IDs after a %s prefix in malformed markers',
+    separator => {
+      const orderId = '112-0000000-0000001';
+      const index = buildAmazonNotesIndex([
+        { id: 'order-owner', notes: `[Amazon Order${separator}${orderId}]` },
+        { id: 'refund-owner', notes: `[Amazon Refund${separator}${orderId}]` },
+      ]);
+      expect(index.purchaseOwners.get(orderId)).toEqual(
+        new Set(['order-owner']),
+      );
+      expect(index.unresolvedRefundOrderIds.has(orderId)).toBe(true);
+      expect(
+        findAmazonPurchaseConflicts(index, [
+          { ...purchase, transactionId: 'other' },
+        ]),
+      ).toEqual(new Set(['other']));
+    },
+  );
+
+  it('does not guess a canonical ID from an ID with an additional suffix', () => {
+    const index = buildAmazonNotesIndex([
+      { id: 'owner', notes: '[Amazon Order: 112-0000000-0000001-extra]' },
+    ]);
+    expect(index.purchaseOwners.has('112-0000000-0000001')).toBe(false);
+    expect(index.purchaseOwners.get('112-0000000-0000001-extra')).toEqual(
+      new Set(['owner']),
+    );
+  });
+
   it('releases a purchase when a fresh lookup sees it was removed from Notes', () => {
     const selection = [{ ...purchase, transactionId: 'card-b' }];
     const before = buildAmazonNotesIndex([

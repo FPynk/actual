@@ -304,7 +304,7 @@ describe('matchAmazonTransactions', () => {
     ).toBe('unmatched');
   });
 
-  it.each(['punctuation', 'missing-colon'])(
+  it.each(['punctuation', 'missing-colon', 'hash-prefix'])(
     'does not reuse an order found in a malformed Notes marker on another account: %s',
     marker => {
       const orderId = '111-1234567-1234567';
@@ -329,7 +329,9 @@ describe('matchAmazonTransactions', () => {
           notes:
             marker === 'punctuation'
               ? `[Amazon Order: ${orderId})`
-              : `[Amazon Order ${orderId}]`,
+              : marker === 'missing-colon'
+                ? `[Amazon Order ${orderId}]`
+                : `[Amazon Order: #${orderId}]`,
         },
       ]);
       const [row] = matchAmazonTransactions(
