@@ -244,6 +244,46 @@ describe('Amazon purchase ownership', () => {
     ).toEqual(new Set(['card-a']));
   });
 
+  it('reserves a canonical order ID wrapped onto the next marker line', () => {
+    const orderId = '112-0000000-0000001';
+    const index = buildAmazonNotesIndex([
+      {
+        id: 'order-owner',
+        notes: `[Amazon Order:\n${orderId}]\n- Synthetic item\n[/Amazon]`,
+      },
+      {
+        id: 'refund-owner',
+        notes: `[Amazon Refund:\r\n${orderId}]\r\n[/Amazon]`,
+      },
+    ]);
+    expect(index.purchaseOwners.get(orderId)).toEqual(new Set(['order-owner']));
+    expect(index.unresolvedRefundOrderIds.has(orderId)).toBe(true);
+    expect(
+      findAmazonPurchaseConflicts(index, [
+        { ...purchase, transactionId: 'other' },
+      ]),
+    ).toEqual(new Set(['other']));
+    const refundOnly = buildAmazonNotesIndex([
+      { id: 'refund', notes: `[Amazon Refund:\n${orderId}]\n[/Amazon]` },
+    ]);
+    expect(refundOnly.purchaseOwners.has(orderId)).toBe(false);
+    const purchaseOnly = buildAmazonNotesIndex([
+      { id: 'purchase', notes: `[Amazon Order:\n${orderId}]\n[/Amazon]` },
+    ]);
+    expect(purchaseOnly.unresolvedRefundOrderIds.has(orderId)).toBe(false);
+  });
+
+  it.each([
+    '[Amazon Order:\n\n112-0000000-0000001]',
+    '[Amazon Order:\nOrder 112-0000000-0000001]',
+    '[Amazon Order:\n112-0000000-0000001-extra]',
+    '[Amazon Order:\n112-0000000-0000001] 112-0000000-0000002]',
+  ])('does not guess ownership from an ambiguous continuation: %s', notes => {
+    const index = buildAmazonNotesIndex([{ id: 'owner', notes }]);
+    expect(index.purchaseOwners.has('112-0000000-0000001')).toBe(false);
+    expect(index.purchaseOwners.has('112-0000000-0000002')).toBe(false);
+  });
+
   it.each([')', ',', ';', '.', ':', '/'])(
     'reserves IDs followed by malformed punctuation %s',
     punctuation => {

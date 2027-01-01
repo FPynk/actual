@@ -420,6 +420,28 @@ test('rejects an order attached in another account and a changed payee name', as
   expect((await db.getTransaction('one')).notes).toBe('personal');
 });
 
+test('rejects an order whose malformed wrapped marker belongs to another account', async () => {
+  const orderId = '112-0000000-0000001';
+  const notes = `[Amazon Order:\n${orderId}]\n- Synthetic item\n[/Amazon]`;
+  await db.insertAccount({ id: 'other-wrapped', name: 'Other' });
+  await db.insertTransaction({
+    id: 'wrapped-owner',
+    account: 'other-wrapped',
+    date: '2026-12-01',
+    amount: -500,
+    payee: 'amazon',
+    notes,
+  });
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      selections: [selection('one', orderId)],
+    }),
+  ).toEqual({ status: 'conflict' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+  expect((await db.getTransaction('wrapped-owner')).notes).toBe(notes);
+});
+
 test('rejects duplicate refund identity in one batch', async () => {
   await runMutator(async () => {
     await db.updateTransaction({ id: 'one', amount: 500 });

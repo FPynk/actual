@@ -150,6 +150,16 @@ function scanAmazonNoteMarkers(notes: string) {
       ?.toLowerCase();
     if (openerKind) {
       openers.push({ line, start: match.index });
+      if (/^\[Amazon[ \t]+(?:Order|Refund)[ \t]*:[ \t]*$/i.test(trimmed)) {
+        const continuation = notes
+          .slice(match.index + line.length)
+          .match(/^(?:\r\n|\r|\n)[ \t]*(\d{3}-\d{7}-\d{7})\][ \t]*(?=\r|\n|$)/);
+        if (continuation) {
+          (openerKind === 'order' ? purchaseOrderIds : refundOrderIds).add(
+            continuation[1],
+          );
+        }
+      }
       const orderId = trimmed.match(
         /^\[Amazon[ \t]+Order[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[^A-Za-z0-9_-])/i,
       )?.[1];
