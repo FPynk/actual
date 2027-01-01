@@ -676,10 +676,7 @@ app.on('ready', async () => {
       parsedUrl.pathname,
     );
 
-    if (
-      parsedUrl.pathname.startsWith('/static/') ||
-      parsedUrl.pathname.startsWith('/paddleocr/')
-    ) {
+    if (parsedUrl.pathname.startsWith('/static/')) {
       if (!assetPath) {
         return new Response(null, {
           status: 403,

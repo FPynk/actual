@@ -80,6 +80,10 @@ test.describe('Mobile Accounts', () => {
     await accountPage.transactions.first().click();
     const transactionPage = new MobileTransactionEntryPage(page);
     await transactionPage.waitFor();
+    await expect(
+      page.getByText('Delete transaction', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText('Receipt', { exact: true })).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await accountPage.waitFor();

@@ -13,7 +13,6 @@ import {
   maximumCategorizationCandidates,
   requestCategorizationProposalsSequentially,
   toCategorizationGatewayCandidate,
-  withCategorizationReceiptEvidence,
 } from '@actual-app/core/shared/finance-categorization';
 import type {
   CategorizationIneligibilityReason,
@@ -23,7 +22,6 @@ import type {
 import type { Query, QueryState } from '@actual-app/core/shared/query';
 import { defaultFinanceCategorizationSettings } from '@actual-app/core/types/finance';
 import type { FinanceCategorizationSettings } from '@actual-app/core/types/finance';
-import type { Receipt } from '@actual-app/core/types/receipts';
 import { v4 as uuidv4 } from 'uuid';
 
 import { Information } from '#components/alerts';
@@ -319,22 +317,8 @@ export function AutoCategorizeModal({
     setStage('requesting');
     try {
       let changedBatchCount = 0;
-      const receiptList = await send('receipts/list');
-      const receipts = Array.isArray(receiptList) ? receiptList : [];
-      const receiptsByTransactionId = new Map<string, Receipt>();
-      for (const receipt of receipts) {
-        if (receipt.transactionId && !receipt.linkConflict) {
-          receiptsByTransactionId.set(receipt.transactionId, receipt);
-        }
-      }
-      const candidatesWithReceiptEvidence = preparedCandidates.map(candidate =>
-        withCategorizationReceiptEvidence(
-          candidate,
-          receiptsByTransactionId.get(candidate.transactionId),
-        ),
-      );
       const result = await requestCategorizationProposalsSequentially({
-        candidates: candidatesWithReceiptEvidence,
+        candidates: preparedCandidates,
         allowedCategoryIds,
         signal: controller.signal,
         requestBatch: async batch => {
@@ -362,7 +346,7 @@ export function AutoCategorizeModal({
             batch.some(
               candidate =>
                 currentByTransactionId.get(candidate.transactionId)
-                  ?.transactionFingerprint !== candidate.transactionFingerprint,
+                  ?.fingerprint !== candidate.fingerprint,
             )
           ) {
             changedBatchCount++;
@@ -396,10 +380,7 @@ export function AutoCategorizeModal({
         return;
       }
       const candidatesById = new Map(
-        candidatesWithReceiptEvidence.map(candidate => [
-          candidate.candidateId,
-          candidate,
-        ]),
+        preparedCandidates.map(candidate => [candidate.candidateId, candidate]),
       );
       const nextReviewRows = result.proposals.map(proposal => ({
         candidate: candidatesById.get(proposal.candidateId)!,
@@ -735,12 +716,9 @@ export function AutoCategorizeModal({
                       names, your selected category names and guidance, and your
                       custom instruction and up to the first 1,000 characters of
                       each transaction note will be sent to OpenAI to generate
-                      suggestions. For linked reviewed receipts, the merchant
-                      and up to 4,000 characters of the reviewed OCR transcript
-                      may also be sent, up to 8 KiB of receipt evidence per
-                      transaction. Notes may include personal text, order IDs,
-                      payment details, or other sensitive information. Receipt
-                      images and unchecked transactions are not sent.
+                      suggestions. Notes may include personal text, order IDs,
+                      payment details, or other sensitive information. Any
+                      unchecked transactions are not sent.
                     </Trans>
                   ) : (
                     <Trans>
@@ -748,13 +726,9 @@ export function AutoCategorizeModal({
                       names, your selected category names and guidance, and your
                       custom instruction and up to the first 1,000 characters of
                       each transaction note will be sent to OpenAI to generate
-                      suggestions. For linked reviewed receipts, the merchant
-                      and up to 4,000 characters of the reviewed OCR transcript
-                      may also be sent, up to 8 KiB of receipt evidence per
-                      transaction. Notes may include personal text, order IDs,
-                      payment details, or other sensitive information. Receipt
-                      images and transactions outside this chosen scope are not
-                      sent.
+                      suggestions. Notes may include personal text, order IDs,
+                      payment details, or other sensitive information. Any
+                      transactions outside this chosen scope are not sent.
                     </Trans>
                   )}
                 </Information>

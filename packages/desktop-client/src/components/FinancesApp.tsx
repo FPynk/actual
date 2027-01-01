@@ -37,7 +37,6 @@ import { TransactionEdit } from './mobile/transactions/TransactionEdit';
 import { NotificationsPage } from './news/NotificationsPage';
 import { Notifications } from './Notifications';
 import { MobilePageHeaderProvider, MobilePageHeaderSlot } from './Page';
-import { NativeReceiptsPage } from './receipts/NativeReceiptsPage';
 import { Reports } from './reports';
 import { NarrowAlternate, WideComponent } from './responsive';
 import { useMultiuserEnabled } from './ServerContext';
@@ -427,7 +426,6 @@ export function FinancesApp() {
                         </SidebarMenuRoute>
                       }
                     />
-                    <Route path="/receipts" element={<NativeReceiptsPage />} />
                     <Route
                       path="/notifications"
                       element={<NotificationsPage />}
@@ -615,7 +613,6 @@ export function FinancesApp() {
                     element={<MobileNavTabs />}
                   />
                   <Route path="/schedules" element={<MobileNavTabs />} />
-                  <Route path="/receipts" element={<MobileNavTabs />} />
                   <Route path="*" element={null} />
                 </Routes>
               </MobilePageHeaderProvider>

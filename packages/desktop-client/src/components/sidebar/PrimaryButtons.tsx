@@ -1,7 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { SvgCog, SvgDocument } from '@actual-app/components/icons/v1';
+import { SvgCog } from '@actual-app/components/icons/v1';
 import { View } from '@actual-app/components/view';
 
 import { useSidebarMenu } from '#hooks/useSidebarMenu';
@@ -25,7 +25,6 @@ export function PrimaryButtons() {
           to={getSidebarMenuItemPath(item.id, true)}
         />
       ))}
-      <Item title={t('Receipt review')} Icon={SvgDocument} to="/receipts" />
       <Item title={t('Settings')} Icon={SvgCog} to="/settings" />
     </View>
   );

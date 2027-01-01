@@ -1,7 +1,5 @@
 import path from 'node:path';
 
-const allowedAssetDirectories = new Set(['paddleocr', 'static']);
-
 function isPathWithinDirectory(filePath: string, directoryPath: string) {
   const relativePath = path.relative(directoryPath, filePath);
   return (
@@ -24,10 +22,7 @@ export function resolveClientBuildAssetPath(
   }
 
   const [, assetDirectory, ...assetPathSegments] = decodedPathname.split('/');
-  if (
-    !allowedAssetDirectories.has(assetDirectory) ||
-    !assetPathSegments.length
-  ) {
+  if (assetDirectory !== 'static' || !assetPathSegments.length) {
     return null;
   }
 

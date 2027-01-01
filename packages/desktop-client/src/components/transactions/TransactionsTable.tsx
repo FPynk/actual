@@ -38,7 +38,6 @@ import {
   SvgEditSkull1,
   SvgHyperlink2,
   SvgLockClosed,
-  SvgNotesPaper,
   SvgSubtract,
 } from '@actual-app/components/icons/v2';
 import { Popover } from '@actual-app/components/popover';
@@ -129,7 +128,6 @@ import { useLocalPref } from '#hooks/useLocalPref';
 import { useMergedRefs } from '#hooks/useMergedRefs';
 import { usePrevious } from '#hooks/usePrevious';
 import { useProperFocus } from '#hooks/useProperFocus';
-import { useQuery as useAqlQuery } from '#hooks/useQuery';
 import { useSelectedDispatch, useSelectedItems } from '#hooks/useSelected';
 import { SheetNameProvider } from '#hooks/useSheetName';
 import { useSplitsExpanded } from '#hooks/useSplitsExpanded';
@@ -1007,7 +1005,6 @@ type TransactionProps = {
   highlighted?: boolean;
   added?: boolean;
   matched?: boolean;
-  hasReceipt?: boolean;
   // Highlights the row briefly to point it out
   pulse?: boolean;
   expanded?: boolean;
@@ -1078,7 +1075,6 @@ const Transaction = memo(function Transaction({
   highlighted,
   added,
   matched,
-  hasReceipt,
   pulse,
   expanded,
   focusedField,
@@ -1569,7 +1565,6 @@ const Transaction = memo(function Transaction({
     onCreateRule: ids => onCreateRule?.(ids),
     onScheduleAction: (name, ids) => onScheduleAction?.(name, ids),
     onMakeAsNonSplitTransactions: ids => onMakeAsNonSplitTransactions?.(ids),
-    hasReceipt: Boolean(hasReceipt),
   });
 
   // For child transactions the date/account cells render as blank
@@ -1626,14 +1621,7 @@ const Transaction = memo(function Transaction({
                 style={{ width: 13, height: 13, color: 'inherit' }}
               />
             ) as unknown as string)
-          : hasReceipt
-            ? ((
-                <SvgNotesPaper
-                  aria-label={t('Receipt attached')}
-                  style={{ width: 13, height: 13, color: 'inherit' }}
-                />
-              ) as unknown as string)
-            : undefined
+          : undefined
       }
     />
   );
@@ -2664,7 +2652,6 @@ type TransactionTableInnerProps = {
     [id: TransactionEntity['id']]: AccountEntity | null;
   };
   newTransactions: TransactionEntity[];
-  receiptTransactionIds: ReadonlySet<string>;
 
   transactions: TransactionEntity[];
   loadMoreTransactions: () => void;
@@ -2905,7 +2892,6 @@ function TransactionTableInner({
         added={isNew?.(trans.id)}
         expanded={isExpanded?.(trans.id)}
         matched={isMatched?.(trans.id)}
-        hasReceipt={props.receiptTransactionIds.has(trans.id)}
         pulse={trans.id === props.focusedTransactionId}
         showZeroInDeposit={isChildDeposit}
         balance={balances?.[trans.id] ?? 0}
@@ -3153,24 +3139,6 @@ export const TransactionTable = forwardRef(
 
     const dispatch = useDispatch();
     const [showHiddenCategories] = useLocalPref('budget.showHiddenCategories');
-    const { data: receiptLinks = [] } = useAqlQuery<{
-      transaction_id: string | null;
-    }>(
-      () =>
-        q('receipts')
-          .filter({ transaction_id: { $ne: null } })
-          .select('transaction_id'),
-      [],
-    );
-    const receiptTransactionIds = useMemo(
-      () =>
-        new Set(
-          (receiptLinks ?? []).flatMap(receipt =>
-            receipt.transaction_id ? [receipt.transaction_id] : [],
-          ),
-        ),
-      [receiptLinks],
-    );
     const [upcomingLength = DEFAULT_UPCOMING_SCHEDULE_DAYS] = useSyncedPref(
       'upcomingScheduledTransactionLength',
     );
@@ -4157,7 +4125,6 @@ export const TransactionTable = forwardRef(
             transactionMap={transactionMap}
             transactionsByParent={transactionsByParent}
             transferAccountsByTransaction={transferAccountsByTransaction}
-            receiptTransactionIds={receiptTransactionIds}
             selectedItems={selectedItems}
             isExpanded={splitsExpanded.isExpanded}
             onSave={onSave}
