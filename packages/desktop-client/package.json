@@ -163,7 +163,8 @@
     "@paddleocr/paddleocr-js": "0.4.2",
     "@zip.js/zip.js": "^2.25.1",
     "csv-parse": "^7.0.3",
-    "onnxruntime-web": "1.27.0"
+    "onnxruntime-web": "1.27.0",
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "@actual-app/components": "workspace:*",

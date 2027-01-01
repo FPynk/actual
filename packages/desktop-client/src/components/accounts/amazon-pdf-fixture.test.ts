@@ -1,0 +1,84 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import { expect, it, vi } from 'vitest';
+
+import { extractAmazonPdfText } from './amazon-pdf-extraction';
+import { parseAmazonPdfPages } from './amazon-pdf-geometry';
+
+vi.hoisted(() => {
+  Object.assign(globalThis, { DOMMatrix: class DOMMatrix {} });
+});
+
+it('extracts synthetic multi-page orders and excludes incomplete and cancelled records', async () => {
+  const workerModule = 'pdfjs-dist/legacy/build/pdf.worker.mjs';
+  const worker = await import(/* @vite-ignore */ workerModule);
+  Object.assign(globalThis, { pdfjsWorker: worker });
+  const bytes = await readFile(
+    path.join(
+      process.cwd(),
+      'src/components/accounts/__fixtures__/synthetic-amazon-history.pdf',
+    ),
+  );
+  const file = {
+    size: bytes.length,
+    arrayBuffer: async () => Uint8Array.from(bytes).buffer,
+  } as File;
+  const pages = await extractAmazonPdfText(file, new AbortController().signal);
+  const observations = parseAmazonPdfPages(pages);
+  expect(observations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        orderId: '000-0000000-0000001',
+        date: '2000-02-29',
+        total: '11.00',
+        status: 'valid',
+        products: ['Item 01 Variant...'],
+      }),
+      expect.objectContaining({
+        orderId: '000-0000000-0000003',
+        date: '2000-02-27',
+        total: '13.00',
+        status: 'valid',
+        products: ['Item 03 Variant...'],
+      }),
+      expect.objectContaining({
+        orderId: '000-0000000-0000004',
+        date: '2000-02-26',
+        total: '14.00',
+        status: 'valid',
+        products: ['Item 04 Variant...', 'Item 05 Variant'],
+      }),
+      expect.objectContaining({
+        orderId: '000-0000000-0000005',
+        date: '2000-02-25',
+        total: '15.00',
+        status: 'valid',
+        products: [
+          'Item 06 Variant...',
+          'Item 07 Variant...',
+          'Item 08 Variant...',
+          'Item 09 Variant...',
+        ],
+      }),
+      expect.objectContaining({
+        orderId: '000-0000000-0000006',
+        date: '2000-02-24',
+        total: '16.00',
+        status: 'valid',
+        products: ['Item 10 Variant...'],
+      }),
+      expect.objectContaining({
+        orderId: '000-0000000-0000002',
+        date: '2000-02-28',
+        status: 'cancelled',
+      }),
+      expect.objectContaining({
+        orderId: '000-0000000-0000007',
+        date: '2000-02-23',
+        status: 'invalid',
+      }),
+    ]),
+  );
+  expect(observations).toHaveLength(7);
+});
