@@ -313,6 +313,21 @@ describe('Amazon purchase ownership', () => {
     expect(index.purchaseOwners.has('112-0000000-0000001')).toBe(false);
   });
 
+  it.each([
+    '[Amazon Order:\n112-0000000-0000001) See also 112-0000000-0000002\n[/Amazon]',
+    '[Amazon Order\n112-0000000-0000001]\n[/Amazon]',
+    '[Amazon Order: 112-0000000-0000001 See also 112-0000000-0000002\n[/Amazon]',
+  ])(
+    'reserves the directly identified order but not a separate mention: %s',
+    notes => {
+      const index = buildAmazonNotesIndex([{ id: 'owner', notes }]);
+      expect(index.purchaseOwners.get('112-0000000-0000001')).toEqual(
+        new Set(['owner']),
+      );
+      expect(index.purchaseOwners.has('112-0000000-0000002')).toBe(false);
+    },
+  );
+
   it.each(['\n', '\r\n'])(
     'reserves only the bracketed wrapped ID when prose follows: %s',
     newline => {
