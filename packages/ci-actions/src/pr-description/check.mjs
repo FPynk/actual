@@ -44,7 +44,7 @@ function countWords(text) {
  * @param {string} body PR description
  * @param {{ isAgent?: boolean, changedFiles?: string[], createdAt?: string }} [options]
  *   `isAgent` checks a description an AI agent is about to submit: the
- *   human-only parts must still be blank. Otherwise it is the description on
+ *   human summary must still be blank. Otherwise it is the description on
  *   the PR itself. `createdAt` is when the PR was opened: one opened before
  *   the current template is not checked.
  * @returns {string[]} problems found; empty when the description is valid
@@ -111,11 +111,6 @@ export function checkPrDescription(
     if (humanSummary) {
       errors.push(
         'Leave the "Human Summary" section empty: the human author writes it in their own words.',
-      );
-    }
-    if (/\[x\]/i.test(section('Checklist'))) {
-      errors.push(
-        'Leave every "Checklist" box unchecked: the human author ticks them.',
       );
     }
   } else if (!humanSummary || humanSummary.length < 10) {

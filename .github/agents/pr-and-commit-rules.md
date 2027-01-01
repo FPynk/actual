@@ -19,12 +19,10 @@ Use the PR template (`.github/PULL_REQUEST_TEMPLATE.md`) as the body and keep
 every heading. A hook checks the body when you create the PR through the
 GitHub MCP tool, and CI checks it on the PR itself however it was created.
 
-- **NEVER fill in the PR template** (`.github/PULL_REQUEST_TEMPLATE.md`). Create
-  the PR with that template as the body, unmodified — leave all blank spaces and
-  placeholder comments as-is, and leave every checklist box unchecked. The human
-  who tested the change fills in the Description, Related issue(s), Testing, and
-  Checklist sections.
-  The completed Description and Testing sections must total at most 150 words.
+Agents may fill in the PR template with accurate descriptions, testing evidence,
+and checklist items; the Human Summary remains for the human author. Only check
+items that have been verified. The completed Description and Testing sections
+must total at most 150 words.
 
 ### Proof is mandatory
 
