@@ -136,6 +136,7 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
     );
     const zip = await writer.close();
     await page.getByRole('button', { name: 'Amazon Review' }).click();
+    await page.getByRole('button', { name: 'Amazon export ZIP' }).click();
     await pauseForVideo();
     await page.getByLabel('Amazon export ZIP').setInputFiles({
       name: 'synthetic-amazon-export.zip',

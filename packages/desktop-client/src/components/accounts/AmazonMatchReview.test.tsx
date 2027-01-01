@@ -75,6 +75,41 @@ const rows: AmazonReviewRow[] = [
   },
 ];
 
+test('shows PDF order text in source order and formats Actual amounts for yen', () => {
+  render(
+    <AmazonMatchReview
+      actualAmountScale
+      rows={[
+        {
+          ...rows[0],
+          amount: -500000,
+          currency: 'JPY',
+          options: [
+            {
+              ...kitchen,
+              amount: 500000,
+              products: ['First item', 'Last item'],
+              unsegmentedProductText: [
+                {
+                  before: 'Page one text',
+                  after: 'Page two text',
+                  productIndex: 1,
+                },
+              ],
+            },
+          ],
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText(/5,000/)).toBeInTheDocument();
+  const list = screen.getByText('First item').parentElement;
+  expect(list).toHaveTextContent(
+    /First item.*Page one text.*Page two text.*Last item/,
+  );
+  expect(list).toHaveTextContent('item boundaries may be unclear');
+});
+
 test('retains deselections and counts hidden selected rows across search and tabs', async () => {
   const user = userEvent.setup();
   const onSelectionChange = vi.fn();

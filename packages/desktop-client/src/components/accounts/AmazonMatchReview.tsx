@@ -11,6 +11,7 @@ import { FinancialText } from '#components/FinancialText';
 
 import type { AmazonReviewOption, AmazonReviewRow } from './amazon-matcher';
 import type { AmazonAttachmentSelection } from './amazon-notes';
+import { amazonReviewProductText } from './amazon-review-product-text';
 import { AmazonReviewResolution } from './AmazonReviewResolution';
 
 export type AmazonReviewSelection = {
@@ -20,6 +21,7 @@ export type AmazonReviewSelection = {
 
 type AmazonMatchReviewProps = {
   rows: readonly AmazonReviewRow[];
+  actualAmountScale?: boolean;
   onSelectionChange?: (selection: AmazonReviewSelection) => void;
   onAttachSelected?: (
     selection: AmazonReviewSelection & { entries: AmazonAttachmentSelection[] },
@@ -52,6 +54,7 @@ const controls: CSSProperties = {
 
 export function AmazonMatchReview({
   rows,
+  actualAmountScale = false,
   onSelectionChange,
   onAttachSelected,
 }: AmazonMatchReviewProps) {
@@ -136,7 +139,7 @@ export function AmazonMatchReview({
   const visibleRows = rows.filter(
     row =>
       (filter === 'all' || row.status === filter) &&
-      matchesSearch(row, query, locale),
+      matchesSearch(row, query, locale, actualAmountScale),
   );
   const sortedRows = [...visibleRows].sort((left, right) => {
     let difference: number;
@@ -350,12 +353,18 @@ export function AmazonMatchReview({
                     </td>
                     <td style={cell}>
                       <FinancialText as="span">
-                        {formatAmount(row.amount, row.currency, locale)}
+                        {formatAmount(
+                          row.amount,
+                          row.currency,
+                          locale,
+                          actualAmountScale,
+                        )}
                       </FinancialText>
                     </td>
                     <td style={cell}>
                       <AmazonReviewItems
                         row={row}
+                        actualAmountScale={actualAmountScale}
                         isExpanded={isExpanded}
                         isConflict={isConflict}
                         onToggle={() =>
@@ -417,6 +426,7 @@ export function AmazonMatchReview({
                       <td colSpan={6} style={{ ...cell, padding: '12px 24px' }}>
                         <AmazonReviewResolution
                           row={row}
+                          actualAmountScale={actualAmountScale}
                           selected={choice}
                           isReserved={option => isReserved(option, row.id)}
                           onChoose={option => choose(row, option)}
@@ -588,11 +598,13 @@ export function AmazonMatchReview({
 
 function AmazonReviewItems({
   row,
+  actualAmountScale,
   isExpanded,
   isConflict,
   onToggle,
 }: {
   row: AmazonReviewRow;
+  actualAmountScale: boolean;
   isExpanded: boolean;
   isConflict: boolean;
   onToggle: () => void;
@@ -657,7 +669,11 @@ function AmazonReviewItems({
               )}
             </strong>
           )}
-          <ProductNames products={firstOption.products} expanded={false} />
+          <ProductNames
+            products={firstOption.products}
+            unsegmented={firstOption.unsegmentedProductText}
+            expanded={false}
+          />
         </>
       )}
       {isExpanded &&
@@ -679,6 +695,7 @@ function AmazonReviewItems({
                   option.amount,
                   row.currency,
                   i18n.resolvedLanguage,
+                  actualAmountScale,
                 )}
               </FinancialText>
             </div>
@@ -687,7 +704,11 @@ function AmazonReviewItems({
                 <Trans>Original order items</Trans>
               </strong>
             )}
-            <ProductNames products={option.products} expanded />
+            <ProductNames
+              products={option.products}
+              unsegmented={option.unsegmentedProductText}
+              expanded
+            />
           </div>
         ))}
       <Button variant="bare" aria-expanded={isExpanded} onPress={onToggle}>
@@ -707,14 +728,27 @@ function AmazonReviewItems({
 
 function ProductNames({
   products,
+  unsegmented,
   expanded,
 }: {
   products: readonly string[];
+  unsegmented?: AmazonReviewOption['unsegmentedProductText'];
   expanded: boolean;
 }) {
+  const text = amazonReviewProductText({
+    products,
+    unsegmentedProductText: unsegmented,
+  });
   return (
     <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-      {products.map((product, index) => (
+      {unsegmented && (
+        <li>
+          <Trans>
+            Product text includes a page break; item boundaries may be unclear.
+          </Trans>
+        </li>
+      )}
+      {text.map((product, index) => (
         <li
           key={`${index}:${product}`}
           style={
@@ -750,7 +784,12 @@ function toggleId(ids: ReadonlySet<string>, id: string) {
   return next;
 }
 
-function formatAmount(amount: number, currency: string, locale?: string) {
+function formatAmount(
+  amount: number,
+  currency: string,
+  locale?: string,
+  actualAmountScale = false,
+) {
   const decimalPlaces = getDecimalPlaces(currency);
   const options: Intl.NumberFormatOptions = {
     minimumFractionDigits: decimalPlaces,
@@ -761,18 +800,33 @@ function formatAmount(amount: number, currency: string, locale?: string) {
     options.currency = currency;
   }
   return new Intl.NumberFormat(locale, options).format(
-    amount / 10 ** decimalPlaces,
+    amount / (actualAmountScale ? 100 : 10 ** decimalPlaces),
   );
 }
 
-function matchesSearch(row: AmazonReviewRow, query: string, locale?: string) {
+function matchesSearch(
+  row: AmazonReviewRow,
+  query: string,
+  locale?: string,
+  actualAmountScale = false,
+) {
   if (!query) return true;
   return [
     row.payee,
     row.account,
     row.date,
-    formatAmount(row.amount, row.currency, locale),
-    (row.amount / 10 ** getDecimalPlaces(row.currency)).toString(),
-    ...row.options.flatMap(option => [option.orderId, ...option.products]),
+    formatAmount(row.amount, row.currency, locale, actualAmountScale),
+    (
+      row.amount /
+      (actualAmountScale ? 100 : 10 ** getDecimalPlaces(row.currency))
+    ).toString(),
+    ...row.options.flatMap(option => [
+      option.orderId,
+      ...option.products,
+      ...(option.unsegmentedProductText ?? []).flatMap(section => [
+        section.before,
+        section.after,
+      ]),
+    ]),
   ].some(value => value.toLocaleLowerCase(locale).includes(query));
 }

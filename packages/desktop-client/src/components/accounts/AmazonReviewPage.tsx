@@ -17,8 +17,7 @@ import { useSelectedItems } from '#hooks/useSelected';
 import { transactions } from '#queries';
 import { aqlQuery } from '#queries/aqlQuery';
 
-import type { AmazonExport } from './amazon-export';
-import type { AmazonReviewRow } from './amazon-matcher';
+import type { AmazonMatchingData, AmazonReviewRow } from './amazon-matcher';
 import type { AmazonAttachmentSelection } from './amazon-notes';
 import {
   findAmazonRegisterMatches,
@@ -26,6 +25,7 @@ import {
 } from './amazon-review-data';
 import { AmazonExportUpload } from './AmazonExportUpload';
 import { AmazonMatchReview } from './AmazonMatchReview';
+import { AmazonPdfUpload } from './AmazonPdfUpload';
 
 export function AmazonReviewPage({
   accountId,
@@ -61,9 +61,14 @@ export function AmazonReviewPage({
 }
 
 type MatchStage =
-  | { status: 'matching'; filename: string }
+  | { status: 'matching'; filename: string; source: 'pdf' | 'zip' }
   | { status: 'error' }
-  | { status: 'results'; filename: string; rows: AmazonReviewRow[] }
+  | {
+      status: 'results';
+      filename: string;
+      rows: AmazonReviewRow[];
+      source: 'pdf' | 'zip';
+    }
   | {
       status: 'success';
       filename: string;
@@ -93,6 +98,9 @@ function AmazonReviewSession({
   const selected = selectedIds.length;
   const [total, setTotal] = useState<number | 'error'>();
   const [stage, setStage] = useState<MatchStage>();
+  const [format, setFormat] = useState<'pdf' | 'zip'>('pdf');
+  const [staged, setStaged] = useState(false);
+  const [confirmSwitch, setConfirmSwitch] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     entries: AmazonAttachmentSelection[];
@@ -139,14 +147,15 @@ function AmazonReviewSession({
   }, [hasUnconfirmedWork]);
 
   async function findMatches(
-    data: AmazonExport,
+    data: AmazonMatchingData,
     filename: string,
     currency: string,
   ) {
     if (!query || activeRun.current) return;
     const controller = new AbortController();
     activeRun.current = controller;
-    setStage({ status: 'matching', filename });
+    const source = 'source' in data && data.source === 'pdf' ? 'pdf' : 'zip';
+    setStage({ status: 'matching', filename, source });
     try {
       const rows = await findAmazonRegisterMatches({
         scope: getAmazonRegisterScope(
@@ -159,7 +168,7 @@ function AmazonReviewSession({
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
-        setStage({ status: 'results', filename, rows });
+        setStage({ status: 'results', filename, rows, source });
       }
     } catch {
       if (!controller.signal.aborted) setStage({ status: 'error' });
@@ -253,7 +262,7 @@ function AmazonReviewSession({
             <Trans>Amazon Review</Trans>
           </h1>
           <span style={{ color: theme.pageTextSubdued }}>
-            <Trans>1 Upload ZIP → 2 Review matches</Trans>
+            <Trans>1 Upload → 2 Review matches</Trans>
           </span>
         </View>
         <output>
@@ -279,18 +288,50 @@ function AmazonReviewSession({
                     })}
         </output>
         <div hidden={isReviewing}>
-          <AmazonExportUpload
-            accountName={accountName}
-            currencyCode={currencyCode}
-            canMatch={Boolean(
-              query &&
-              (selected > 0 || (typeof total === 'number' && total > 0)),
-            )}
-            onFindMatches={(data, filename, currency) =>
-              void findMatches(data, filename, currency)
-            }
-            onReset={cancelMatching}
-          />
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
+            {(['pdf', 'zip'] as const).map(option => (
+              <Button
+                key={option}
+                variant={format === option ? 'primary' : undefined}
+                onPress={() => {
+                  if (format === option) return;
+                  if (staged) setConfirmSwitch(true);
+                  else setFormat(option);
+                }}
+              >
+                {option === 'pdf'
+                  ? t('Order history PDFs')
+                  : t('Amazon export ZIP')}
+              </Button>
+            ))}
+          </View>
+          {format === 'zip' ? (
+            <AmazonExportUpload
+              accountName={accountName}
+              currencyCode={currencyCode}
+              canMatch={Boolean(
+                query &&
+                (selected > 0 || (typeof total === 'number' && total > 0)),
+              )}
+              onFindMatches={(data, filename, currency) =>
+                void findMatches(data, filename, currency)
+              }
+              onReset={cancelMatching}
+              onStagedChange={setStaged}
+            />
+          ) : (
+            <AmazonPdfUpload
+              currencyCode={currencyCode}
+              canMatch={Boolean(
+                query &&
+                (selected > 0 || (typeof total === 'number' && total > 0)),
+              )}
+              onFindMatches={(data, filename, currency) =>
+                void findMatches(data, filename, currency)
+              }
+              onStagedChange={setStaged}
+            />
+          )}
         </div>
         {stage?.status === 'matching' && (
           <View
@@ -323,32 +364,40 @@ function AmazonReviewSession({
             </Trans>
           </div>
         )}
+        {stage?.status === 'results' && stage.source === 'pdf' && (
+          <Button style={{ alignSelf: 'flex-start' }} onPress={cancelMatching}>
+            <Trans>Back to upload</Trans>
+          </Button>
+        )}
         {stage?.status === 'results' &&
           (stage.rows.length ? (
             <AmazonMatchReview
               rows={stage.rows}
-              onAttachSelected={({
-                selectedIds: ids,
-                entries,
-                hiddenCount,
-              }) => {
-                if (entries.length > maxAmazonAttachmentBatchSize) {
-                  setApplyError(
-                    t(
-                      'Select 1,000 or fewer transactions at a time. Deselect some and attach them in another batch.',
-                    ),
-                  );
-                  return;
-                }
-                if (entries.length !== ids.length) {
-                  setApplyError(
-                    t('Some selections are unavailable. Start a new review.'),
-                  );
-                  return;
-                }
-                setApplyError('');
-                setConfirmation({ entries, hiddenCount });
-              }}
+              actualAmountScale={stage.source === 'pdf'}
+              onAttachSelected={
+                stage.source === 'pdf'
+                  ? undefined
+                  : ({ selectedIds: ids, entries, hiddenCount }) => {
+                      if (entries.length > maxAmazonAttachmentBatchSize) {
+                        setApplyError(
+                          t(
+                            'Select 1,000 or fewer transactions at a time. Deselect some and attach them in another batch.',
+                          ),
+                        );
+                        return;
+                      }
+                      if (entries.length !== ids.length) {
+                        setApplyError(
+                          t(
+                            'Some selections are unavailable. Start a new review.',
+                          ),
+                        );
+                        return;
+                      }
+                      setApplyError('');
+                      setConfirmation({ entries, hiddenCount });
+                    }
+              }
             />
           ) : (
             <View style={{ gap: 12 }}>
@@ -423,6 +472,67 @@ function AmazonReviewSession({
           </View>
         )}
       </View>
+      {confirmSwitch && (
+        <ModalOverlay
+          isOpen
+          onOpenChange={open => {
+            if (!open) setConfirmSwitch(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 3000,
+            display: 'grid',
+            placeItems: 'center',
+            backgroundColor: `color-mix(in srgb, ${theme.pageBackground} 70%, transparent)`,
+          }}
+        >
+          <Modal isDismissable>
+            <Dialog
+              aria-label={t('Switch upload format?')}
+              style={{
+                backgroundColor: theme.modalBackground,
+                color: theme.pageText,
+                borderRadius: 8,
+                padding: 20,
+                maxWidth: 'min(480px, 90vw)',
+              }}
+            >
+              <h2>
+                <Trans>Switch upload format?</Trans>
+              </h2>
+              <p>
+                <Trans>
+                  Your staged files and results will be discarded. No
+                  transactions have changed.
+                </Trans>
+              </p>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  justifyContent: 'flex-end',
+                  gap: 8,
+                }}
+              >
+                <Button onPress={() => setConfirmSwitch(false)}>
+                  <Trans>Keep files</Trans>
+                </Button>
+                <Button
+                  variant="primary"
+                  onPress={() => {
+                    cancelMatching();
+                    setStaged(false);
+                    setFormat(format === 'pdf' ? 'zip' : 'pdf');
+                    setConfirmSwitch(false);
+                  }}
+                >
+                  <Trans>Discard and switch</Trans>
+                </Button>
+              </View>
+            </Dialog>
+          </Modal>
+        </ModalOverlay>
+      )}
       {confirmation && (
         <ModalOverlay
           isOpen

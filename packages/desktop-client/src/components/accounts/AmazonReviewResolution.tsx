@@ -7,14 +7,17 @@ import { theme } from '@actual-app/components/theme';
 import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
 
 import type { AmazonReviewOption, AmazonReviewRow } from './amazon-matcher';
+import { amazonReviewProductText } from './amazon-review-product-text';
 
 export function AmazonReviewResolution({
   row,
+  actualAmountScale = false,
   selected,
   isReserved,
   onChoose,
 }: {
   row: AmazonReviewRow;
+  actualAmountScale?: boolean;
   selected?: AmazonReviewOption;
   isReserved: (option: AmazonReviewOption) => boolean;
   onChoose: (option?: AmazonReviewOption) => void;
@@ -26,7 +29,9 @@ export function AmazonReviewResolution({
     new Intl.NumberFormat(i18n.resolvedLanguage, {
       style: 'currency',
       currency: row.currency,
-    }).format(amount / 10 ** getDecimalPlaces(row.currency));
+    }).format(
+      amount / (actualAmountScale ? 100 : 10 ** getDecimalPlaces(row.currency)),
+    );
 
   if (row.status === 'matched') return null;
   const attached = row.attachment;
@@ -100,7 +105,14 @@ export function AmazonReviewResolution({
   const options = manual ? (row.manualOptions ?? []) : row.options;
   if (!manual && row.status !== 'needs-review') return null;
   const available = options.filter(option =>
-    [option.orderId, ...option.products].some(value =>
+    [
+      option.orderId,
+      ...option.products,
+      ...(option.unsegmentedProductText ?? []).flatMap(section => [
+        section.before,
+        section.after,
+      ]),
+    ].some(value =>
       value
         .toLocaleLowerCase(i18n.resolvedLanguage)
         .includes(query.trim().toLocaleLowerCase(i18n.resolvedLanguage)),
@@ -169,7 +181,15 @@ export function AmazonReviewResolution({
                 </p>
               )}
               <ul style={{ marginBlock: 4, paddingInlineStart: 20 }}>
-                {option.products.map((product, index) => (
+                {option.unsegmentedProductText && (
+                  <li>
+                    <Trans>
+                      Product text includes a page break; item boundaries may be
+                      unclear.
+                    </Trans>
+                  </li>
+                )}
+                {amazonReviewProductText(option).map((product, index) => (
                   <li key={`${index}:${product}`}>{product}</li>
                 ))}
               </ul>
