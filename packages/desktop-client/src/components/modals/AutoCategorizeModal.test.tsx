@@ -302,7 +302,6 @@ describe('AutoCategorizeModal selected scope', () => {
         name: string,
         payload?: { candidates: Array<{ candidate_id: string }> },
       ) => {
-        if (name === 'receipts/list') return [];
         if (!payload) return {};
         return {
           proposals: payload.candidates.map(candidate => ({
@@ -569,7 +568,7 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(JSON.stringify(requests)).toContain('note 25');
   });
 
-  it('sends transaction notes and reviewed receipt evidence only after consent', async () => {
+  it('sends transaction notes only after consent', async () => {
     const user = userEvent.setup();
     mocks.aqlQuery.mockResolvedValue({
       data: [
@@ -589,27 +588,13 @@ describe('AutoCategorizeModal selected scope', () => {
         name: string,
         payload?: { candidates: Array<{ candidate_id: string }> },
       ) => {
-        if (name === 'receipts/list') {
-          return [
-            {
-              fingerprint: 'receipt-fingerprint',
-              id: 'receipt-id',
-              lineItems: [{ amount: 499, label: 'Apples' }],
-              merchant: 'Corner Shop',
-              paymentHint: 'Visa 1234',
-              transcriptRevision: 1,
-              transactionId: 'checked-expense',
-              transcript: 'Reviewed apples and milk receipt transcript',
-            },
-          ];
-        }
         if (!payload) return {};
         return {
           proposals: payload.candidates.map(candidate => ({
             candidate_id: candidate.candidate_id,
             category_id: 'groceries',
             confidence: 'high',
-            explanation: 'Receipt supports groceries.',
+            explanation: 'Notes support groceries.',
           })),
         };
       },
@@ -631,9 +616,6 @@ describe('AutoCategorizeModal selected scope', () => {
     expect(
       mocks.send.mock.calls.some(([name]) => name === 'finance-categorize'),
     ).toBe(false);
-    expect(
-      screen.getByText(/up to 4,000 characters of the reviewed OCR transcript/),
-    ).toBeVisible();
     expect(screen.getByText(/Notes may include personal text/)).toBeVisible();
     expect(
       screen.queryByText(/Amazon purchase details/),
@@ -655,16 +637,13 @@ describe('AutoCategorizeModal selected scope', () => {
         candidates: expect.arrayContaining([
           expect.objectContaining({
             notes: expect.stringContaining('Summary: Hiking boots'),
-            receipt: {
-              merchant: 'Corner Shop',
-              transcript: 'Reviewed apples and milk receipt transcript',
-            },
           }),
         ]),
       });
     });
-    expect(JSON.stringify(mocks.send.mock.calls)).not.toContain('line_items');
-    expect(JSON.stringify(mocks.send.mock.calls)).not.toContain('Visa 1234');
+    expect(JSON.stringify(mocks.send.mock.calls)).not.toMatch(
+      /receipt|transcript/i,
+    );
   });
 
   it('explains zero-value rows that are skipped from a mixed selected scope', async () => {
@@ -848,7 +827,6 @@ describe('AutoCategorizeModal selected scope', () => {
         name: string,
         payload: { candidates: Array<{ candidate_id: string }> },
       ) => {
-        if (name === 'receipts/list') return [];
         return {
           proposals: payload.candidates.map((candidate, index) => ({
             candidate_id: candidate.candidate_id,
@@ -939,7 +917,6 @@ describe('AutoCategorizeModal selected scope', () => {
         name: string,
         payload: { candidates: Array<{ candidate_id: string }> },
       ) => {
-        if (name === 'receipts/list') return [];
         return {
           proposals: payload.candidates.map((candidate, index) => ({
             candidate_id: candidate.candidate_id,

@@ -126,11 +126,6 @@ export type FinanceCategorizationCandidate = {
   direction: 'inflow' | 'outflow';
   notes?: string;
   payee?: string;
-  receipt?: {
-    merchant?: string;
-    transcript: string;
-    truncated?: true;
-  };
 };
 
 export type FinanceCategorizationRequest = {

@@ -1,9 +1,6 @@
 export const maximumCategorizationCandidates = 5_000;
 export const maximumCategorizationProviderBatchSize = 25;
 export const maximumCategorizationNotesLength = 1_000;
-export const maximumCategorizationReceiptEvidenceBytes = 8 * 1024;
-export const maximumCategorizationReceiptMerchantLength = 128;
-export const maximumCategorizationReceiptTranscriptLength = 4_000;
 
 export type CategorizationConfidence = 'high' | 'medium' | 'low';
 
@@ -55,24 +52,7 @@ export type PreparedCategorizationCandidate = {
   fingerprint: string;
   notes?: string;
   payee?: string;
-  receiptEvidence?: CategorizationReceiptEvidence;
   transactionId: string;
-  transactionFingerprint: string;
-};
-
-export type CategorizationReceiptEvidence = {
-  fingerprint: string;
-  merchant?: string;
-  transcript: string;
-  truncated: boolean;
-};
-
-export type CategorizationReceiptSource = {
-  fingerprint: string;
-  id: string;
-  merchant: string | null;
-  transcript: string;
-  transcriptRevision: number;
 };
 
 export type CategorizationGatewayCandidate = {
@@ -85,11 +65,6 @@ export type CategorizationGatewayCandidate = {
   direction: CategorizationTransactionDirection;
   notes?: string;
   payee?: string;
-  receipt?: {
-    merchant?: string;
-    transcript: string;
-    truncated?: true;
-  };
 };
 
 export type CategorizationProposal = {
@@ -136,16 +111,6 @@ export type CategorizationApplySkipReason =
 
 export function categorizationFingerprint(
   transaction: CategorizationTransactionSnapshot,
-  receiptFingerprint: string | null = null,
-): string {
-  return combineCategorizationFingerprint(
-    categorizationTransactionFingerprint(transaction),
-    receiptFingerprint,
-  );
-}
-
-export function categorizationTransactionFingerprint(
-  transaction: CategorizationTransactionSnapshot,
 ): string {
   return JSON.stringify([
     transaction.date,
@@ -159,87 +124,6 @@ export function categorizationTransactionFingerprint(
     transaction.notes ?? null,
     transaction.reconciled === true,
   ]);
-}
-
-export function combineCategorizationFingerprint(
-  transactionFingerprint: string,
-  receiptFingerprint: string | null,
-): string {
-  return JSON.stringify([transactionFingerprint, receiptFingerprint]);
-}
-
-export function createCategorizationReceiptEvidence(
-  receipt: CategorizationReceiptSource,
-): CategorizationReceiptEvidence | null {
-  if (!receipt.fingerprint || !receipt.id) return null;
-
-  const merchant = limitCodePoints(
-    receipt.merchant ?? '',
-    maximumCategorizationReceiptMerchantLength,
-  );
-  const preparedTranscript = redactCategorizationSensitiveText(
-    receipt.transcript,
-  );
-  const transcript = limitReceiptTranscript(
-    preparedTranscript,
-    maximumCategorizationReceiptTranscriptLength,
-  );
-  if (!transcript) return null;
-
-  const evidence: CategorizationReceiptEvidence = {
-    fingerprint: JSON.stringify([
-      receipt.id,
-      receipt.transcriptRevision,
-      receipt.fingerprint,
-    ]),
-    ...(merchant ? { merchant } : {}),
-    transcript,
-    truncated:
-      merchant !== (receipt.merchant ?? '') ||
-      transcript !== receipt.transcript,
-  };
-  if (
-    receiptEvidenceByteLength(evidence) >
-    maximumCategorizationReceiptEvidenceBytes
-  ) {
-    evidence.truncated = true;
-    const transcriptCodePoints = Array.from(evidence.transcript);
-    let lowerBound = 0;
-    let upperBound = transcriptCodePoints.length;
-    while (lowerBound < upperBound) {
-      const candidateLength = Math.ceil((lowerBound + upperBound) / 2);
-      evidence.transcript = transcriptCodePoints
-        .slice(0, candidateLength)
-        .join('');
-      if (
-        receiptEvidenceByteLength(evidence) <=
-        maximumCategorizationReceiptEvidenceBytes
-      ) {
-        lowerBound = candidateLength;
-      } else {
-        upperBound = candidateLength - 1;
-      }
-    }
-    evidence.transcript = transcriptCodePoints.slice(0, lowerBound).join('');
-  }
-  return evidence.transcript ? evidence : null;
-}
-
-export function withCategorizationReceiptEvidence(
-  candidate: PreparedCategorizationCandidate,
-  receipt: CategorizationReceiptSource | null | undefined,
-): PreparedCategorizationCandidate {
-  const receiptEvidence = receipt
-    ? createCategorizationReceiptEvidence(receipt)
-    : undefined;
-  return {
-    ...candidate,
-    ...(receiptEvidence ? { receiptEvidence } : {}),
-    fingerprint: combineCategorizationFingerprint(
-      candidate.transactionFingerprint,
-      receiptEvidence?.fingerprint ?? null,
-    ),
-  };
 }
 
 export function getCategorizationIneligibilityReason(
@@ -312,8 +196,6 @@ export function prepareCategorizationCandidates({
 
     const importedDescription = transaction.importedPayee?.trim();
     const payeeName = transaction.payeeName?.trim();
-    const transactionFingerprint =
-      categorizationTransactionFingerprint(transaction);
     candidates.push({
       account: transaction.accountName?.trim() || undefined,
       amount: (transaction.amount / Math.pow(10, decimalPlaces)).toFixed(
@@ -326,10 +208,7 @@ export function prepareCategorizationCandidates({
       date: transaction.date,
       description: importedDescription || payeeName || undefined,
       direction: transaction.amount > 0 ? 'inflow' : 'outflow',
-      fingerprint: combineCategorizationFingerprint(
-        transactionFingerprint,
-        null,
-      ),
+      fingerprint: categorizationFingerprint(transaction),
       notes: transaction.notes?.trim()
         ? Array.from(transaction.notes)
             .slice(0, maximumCategorizationNotesLength)
@@ -338,7 +217,6 @@ export function prepareCategorizationCandidates({
       payee:
         payeeName && payeeName !== importedDescription ? payeeName : undefined,
       transactionId: transaction.transactionId,
-      transactionFingerprint,
     });
   }
 
@@ -372,20 +250,6 @@ export function toCategorizationGatewayCandidate(
     direction: candidate.direction,
     ...(candidate.notes !== undefined ? { notes: candidate.notes } : {}),
     payee: candidate.payee,
-    ...toCategorizationGatewayReceipt(candidate.receiptEvidence),
-  };
-}
-
-function toCategorizationGatewayReceipt(
-  receipt: CategorizationReceiptEvidence | undefined,
-): Pick<CategorizationGatewayCandidate, 'receipt'> {
-  if (!receipt) return {};
-  return {
-    receipt: {
-      ...(receipt.merchant ? { merchant: receipt.merchant } : {}),
-      transcript: receipt.transcript,
-      ...(receipt.truncated ? { truncated: true } : {}),
-    },
   };
 }
 
@@ -500,17 +364,12 @@ export function planCategorizationApply({
   allowedCategoryIds,
   includeCategorized,
   includeReconciled = false,
-  receiptEvidenceByTransactionId,
 }: {
   proposals: CategorizationApplyProposal[];
   currentTransactions: CategorizationTransactionSnapshot[];
   allowedCategoryIds: ReadonlySet<string>;
   includeCategorized: boolean;
   includeReconciled?: boolean;
-  receiptEvidenceByTransactionId?: ReadonlyMap<
-    string,
-    CategorizationReceiptEvidence
-  >;
 }): {
   skipped: Array<{
     reason: CategorizationApplySkipReason;
@@ -549,13 +408,7 @@ export function planCategorizationApply({
       });
       continue;
     }
-    if (
-      categorizationFingerprint(
-        transaction,
-        receiptEvidenceByTransactionId?.get(transaction.transactionId)
-          ?.fingerprint ?? null,
-      ) !== proposal.fingerprint
-    ) {
+    if (categorizationFingerprint(transaction) !== proposal.fingerprint) {
       skipped.push({
         reason: 'stale',
         transactionId: proposal.transactionId,
@@ -587,57 +440,4 @@ export function planCategorizationApply({
   }
 
   return { skipped, updates };
-}
-
-function limitCodePoints(value: string, maximum: number): string {
-  return Array.from(value.normalize('NFKC').replace(/\s+/g, ' ').trim())
-    .slice(0, maximum)
-    .join('');
-}
-
-function limitReceiptTranscript(value: string, maximum: number): string {
-  return Array.from(value.normalize('NFKC').replace(/\r\n?/g, '\n').trim())
-    .slice(0, maximum)
-    .join('');
-}
-
-function redactCategorizationSensitiveText(value: string): string {
-  return value
-    .replace(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g, '[redacted email]')
-    .replace(
-      /\b(?:\+?\d{1,2}[ -]?)?(?:\(?\d{3}\)?[ -]?)\d{3}[ -]?\d{4}\b/g,
-      '[redacted phone]',
-    )
-    .replace(/\b(?:\d[ -]?){11,18}\d\b/g, '[redacted card]')
-    .replace(
-      /\b(?:visa|mastercard|amex|american express|discover)\b(?:[^\n\d]{0,24}\d{4})?/gi,
-      '[redacted payment method]',
-    )
-    .replace(
-      /\b(?:card|credit(?:\s+card)?|debit(?:\s+card)?|account|acct)\b[^\n\d]{0,24}(?:(?:x|\*)[ -]?){0,12}\d{4}\b/gi,
-      '[redacted payment detail]',
-    )
-    .replace(
-      /\b(?:ending(?:\s+in)?|last\s*(?:four|4))\s*[:#-]?\s*\d{4}\b/gi,
-      '[redacted payment detail]',
-    )
-    .replace(
-      /\b(?:order|receipt|transaction|txn|reference|ref|authorization|authorisation|auth|approval|customer|member(?:ship)?|loyalty|account|acct)\s*(?:(?:id|no\.?|number)\s*)?(?:[:#=-]{1,2}\s*|\s+)(?=[a-z0-9*-]*\d)[a-z0-9*-]{3,}\b/gi,
-      '[redacted identifier]',
-    )
-    .replace(/(^|[^\d])(?:\d{1,4}[./-]){2}\d{2,4}/g, '$1[redacted date]')
-    .replace(
-      /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,)?\s+\d{2,4}\b/gi,
-      '[redacted date]',
-    )
-    .replace(
-      /\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{2,4}\b/gi,
-      '[redacted date]',
-    );
-}
-
-function receiptEvidenceByteLength(
-  value: CategorizationReceiptEvidence,
-): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
 }

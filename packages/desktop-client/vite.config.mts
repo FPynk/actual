@@ -21,8 +21,6 @@ import { build, defineConfig, loadEnv } from 'vite';
 import type { Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-import { stagePaddleOcrAssets } from './bin/stage-paddleocr-assets.mjs';
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const actualLaunchBootstrapHtml = `<!doctype html>
 <html lang="en">
@@ -189,8 +187,6 @@ const pluginsServiceDistDir = path.resolve(
   '../plugins-service/dist',
 );
 const serviceWorkerDir = path.resolve(__dirname, 'service-worker');
-const paddleOcrJsepModulePath =
-  '/paddleocr/onnxruntime/ort-wasm-simd-threaded.jsep.mjs';
 
 const repoRoot = path.resolve(__dirname, '../..');
 
@@ -226,7 +222,6 @@ async function extractWorkerHash(): Promise<string> {
 // stream-compile the sql.js wasm module.
 const CONTENT_TYPES: Record<string, string> = {
   '.js': 'application/javascript',
-  '.mjs': 'application/javascript',
   '.map': 'application/json',
   '.wasm': 'application/wasm',
 };
@@ -360,24 +355,6 @@ const pluginsServiceAssets = (): Plugin => ({
   },
 });
 
-const servePaddleOcrJsepModule = (): Plugin => ({
-  name: 'serve-paddleocr-jsep-module',
-  apply: 'serve',
-  configureServer(server) {
-    server.middlewares.use((request, _response, next) => {
-      const url = new URL(request.url ?? '/', 'http://localhost');
-      if (
-        url.pathname === paddleOcrJsepModulePath &&
-        url.searchParams.has('import')
-      ) {
-        url.searchParams.delete('import');
-        request.url = `${url.pathname}${url.search}`;
-      }
-      next();
-    });
-  },
-});
-
 export default defineConfig(async ({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const isVitest = process.env.VITEST === 'true';
@@ -391,8 +368,6 @@ export default defineConfig(async ({ mode, command }) => {
     process.env.REACT_APP_REVIEW_ID = process.env.REVIEW_ID;
     process.env.REACT_APP_BRANCH = process.env.BRANCH;
   }
-
-  if (!isVitest) await stagePaddleOcrAssets();
 
   // Netlify sets COMMIT_REF; GitHub Actions sets GITHUB_SHA (e.g. the
   // Docker/npm nightly builds). Forward whichever is present so edge/nightly
@@ -503,7 +478,19 @@ export default defineConfig(async ({ mode, command }) => {
       tsconfigPaths: true,
     },
     plugins: [
-      servePaddleOcrJsepModule(),
+      {
+        name: 'exclude-retired-public-assets',
+        apply: 'build',
+        async writeBundle({ dir }) {
+          // Older checkouts staged generated models in public, which Vite copies wholesale.
+          if (dir) {
+            await rm(path.join(dir, 'paddleocr'), {
+              recursive: true,
+              force: true,
+            });
+          }
+        },
+      },
       // electron (desktop) builds do not support PWA
       mode === 'desktop'
         ? undefined
@@ -535,12 +522,6 @@ export default defineConfig(async ({ mode, command }) => {
             workbox: {
               globPatterns: [
                 '**/*.{js,css,html,txt,wasm,sql,sqlite,ico,png,woff2,webmanifest}',
-              ],
-              globIgnores: [
-                'paddleocr/**',
-                'static/js/dist.*.chunk.js',
-                'static/js/worker-entry-*.js',
-                'static/wasm/ort-wasm-simd-threaded.jsep.*.wasm',
               ],
               ignoreURLParametersMatching: [/^v$/],
               navigateFallback: '/index.html',
