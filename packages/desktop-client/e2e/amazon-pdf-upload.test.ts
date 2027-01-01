@@ -76,6 +76,9 @@ test('stages a synthetic PDF and reviews its page-break text without saving', as
     await expect(
       page.getByRole('button', { name: 'Find matches' }),
     ).toBeEnabled();
+    await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await page.getByRole('button', { name: 'Keep reviewing' }).click();
+    await expect(page.getByText(/orders ready/)).toBeVisible();
     await page.getByRole('button', { name: 'Amazon export ZIP' }).click();
     await pause();
     await page.getByRole('button', { name: 'Keep files' }).click();

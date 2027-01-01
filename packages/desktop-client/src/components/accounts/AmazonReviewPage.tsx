@@ -135,7 +135,8 @@ function AmazonReviewSession({
     stage?.status === 'matching' ||
     stage?.status === 'success';
   const hasUnconfirmedWork =
-    stage?.status === 'results' || stage?.status === 'matching';
+    stage?.status !== 'success' &&
+    (staged || stage?.status === 'results' || stage?.status === 'matching');
   useEffect(() => {
     if (!hasUnconfirmedWork) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {

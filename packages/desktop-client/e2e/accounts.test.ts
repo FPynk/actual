@@ -182,6 +182,7 @@ test.describe('Accounts', () => {
       page.getByRole('button', { name: 'Find matches' }),
     ).toBeVisible();
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await page.getByRole('button', { name: 'Discard and leave' }).click();
     await expect(accountPage.accountName).toHaveText('All Accounts');
     await page.getByRole('button', { name: 'Amazon Review' }).click();
     await expect(
@@ -394,6 +395,7 @@ test.describe('Accounts', () => {
     await expect(page.getByText('Amazon attachments undone.')).toBeVisible();
     expect(await readFixtureTransactions()).toEqual(beforeReview);
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await page.getByRole('button', { name: 'Discard and leave' }).click();
     await expect(
       accountPage.transactionTableRow
         .filter({ hasText: 'FIN134 fixture conflict' })
