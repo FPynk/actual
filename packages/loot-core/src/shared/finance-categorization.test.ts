@@ -1,13 +1,11 @@
 import {
   categorizationFingerprint,
-  createCategorizationReceiptEvidence,
   getDefaultSelectedCategorizationCandidateIds,
   planCategorizationApply,
   prepareCategorizationCandidates,
   requestCategorizationProposalsSequentially,
   splitCategorizationProviderBatches,
   toCategorizationGatewayCandidate,
-  withCategorizationReceiptEvidence,
 } from './finance-categorization';
 import type {
   CategorizationTransactionSnapshot,
@@ -44,7 +42,6 @@ function providerCandidate(
     direction: 'outflow',
     fingerprint: 'fingerprint',
     transactionId: `transaction-${candidateId}`,
-    transactionFingerprint: 'transaction-fingerprint',
   };
 }
 
@@ -266,48 +263,6 @@ describe('finance categorization', () => {
     expect(toCategorizationGatewayCandidate(candidates[1])).toMatchObject({
       notes: '🍎'.repeat(1_000),
     });
-  });
-
-  it('sends only bounded reviewed receipt evidence and fingerprints it locally', () => {
-    const evidence = createCategorizationReceiptEvidence({
-      fingerprint: 'receipt-fingerprint',
-      id: 'receipt-id',
-      merchant: 'Corner Shop',
-      transcript: '🍎'.repeat(5_000),
-      transcriptRevision: 1,
-    });
-    expect(evidence).toMatchObject({
-      fingerprint: expect.stringContaining('receipt-fingerprint'),
-      merchant: 'Corner Shop',
-      truncated: true,
-    });
-    expect(
-      new TextEncoder().encode(JSON.stringify(evidence)).byteLength,
-    ).toBeLessThanOrEqual(8 * 1024);
-    expect(Array.from(evidence?.transcript ?? '').length).toBeGreaterThan(0);
-    expect(Array.from(evidence?.transcript ?? '').length).toBeLessThan(4_000);
-
-    const candidate = withCategorizationReceiptEvidence(
-      providerCandidate('receipt'),
-      {
-        fingerprint: 'receipt-fingerprint',
-        id: 'receipt-id',
-        merchant: 'Corner Shop',
-        transcript: 'Apples, milk, and bread',
-        transcriptRevision: 1,
-      },
-    );
-    const providerPayload = toCategorizationGatewayCandidate(candidate);
-    expect(providerPayload).toMatchObject({
-      receipt: {
-        merchant: 'Corner Shop',
-        transcript: 'Apples, milk, and bread',
-      },
-    });
-    expect(JSON.stringify(providerPayload)).not.toContain(
-      'receipt-fingerprint',
-    );
-    expect(candidate.fingerprint).not.toBe('fingerprint');
   });
 
   it('invalidates the local preview even when only unrelated notes change', () => {

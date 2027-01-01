@@ -121,7 +121,6 @@
     "glob-hasher-linux-arm64-gnu": "1.4.2"
   },
   "resolutions": {
-    "onnxruntime-web": "1.27.0",
     "serialize-javascript": "^7.0.5"
   },
   "browserslist": [

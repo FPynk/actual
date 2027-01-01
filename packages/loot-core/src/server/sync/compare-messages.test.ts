@@ -72,6 +72,52 @@ function findByTimestamp(messages: Message[], timestamp: Timestamp) {
 }
 
 describe('compareMessages', () => {
+  it('replays legacy receipts alongside ordinary transactions without copying transcripts to Notes', async () => {
+    const legacyMessage = {
+      dataset: 'receipts',
+      row: 'legacy-receipt',
+      column: 'transcript',
+      value: 'Historical text',
+      timestamp: sendTimestamp(),
+    };
+    await applyAll([
+      legacyMessage,
+      amountMessage('t1', -1299, sendTimestamp()),
+    ]);
+    await applyAll([
+      legacyMessage,
+      {
+        ...legacyMessage,
+        column: 'transaction_id',
+        value: 't1',
+        timestamp: sendTimestamp(),
+      },
+      {
+        ...amountMessage('t1', -1299, sendTimestamp()),
+        column: 'notes',
+        value: 'Original note',
+      },
+    ]);
+
+    expect(
+      await db.first(
+        'SELECT transcript, transaction_id FROM receipts WHERE id = ?',
+        ['legacy-receipt'],
+      ),
+    ).toEqual({
+      transcript: 'Historical text',
+      transaction_id: 't1',
+    });
+    expect(
+      await db.first('SELECT amount, notes FROM transactions WHERE id = ?', [
+        't1',
+      ]),
+    ).toEqual({
+      amount: -1299,
+      notes: 'Original note',
+    });
+  });
+
   it('handles several messages for the same cell in one batch', async () => {
     const earliest = sendTimestamp();
     const middle = sendTimestamp();

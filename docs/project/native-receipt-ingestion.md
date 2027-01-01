@@ -1,6 +1,13 @@
 # Native receipt ingestion and OCR pipeline
 
-Status: implementation contract for FIN-83 through FIN-90  
+**Historical only.** FIN-165 retired ingestion, review and receipt evidence.
+The original migration, table and indexes remain for import and sync replay.
+Existing transcripts can remain in budgets, backups and sync history. Nothing
+is erased or copied to Notes. Deploy the client and gateway together. Updated
+servers reject legacy receipt payloads and users must regenerate old previews.
+Revert the client and server together to restore the old workflow without a
+database migration.
+
 Design owner: FIN-84  
 Target: the single native Actual application
 Revision: 2026-08-04, one local PaddleOCR path
