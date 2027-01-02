@@ -215,6 +215,14 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
       .getByRole('button', { name: 'Review eligible transactions' })
       .click();
     expect(providerRequests).toHaveLength(0);
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(providerRequests).toHaveLength(0);
+    expect(await readTransaction()).toEqual(beforeCategorization);
+    await page.getByRole('button', { name: 'Auto-categorize' }).click();
+    await page
+      .getByRole('button', { name: 'Review eligible transactions' })
+      .click();
     await page
       .getByRole('checkbox', {
         name: 'I understand and want to generate suggestions for this run',
@@ -227,7 +235,26 @@ test('attaches one synthetic Amazon order to a matching transaction', async ({
     expect(providerRequests[0].candidates[0].notes).toContain(
       'Synthetic coffee',
     );
+    expect(JSON.stringify(providerRequests[0])).not.toContain(
+      'synthetic-amazon-export.zip',
+    );
+    expect(JSON.stringify(providerRequests[0])).not.toContain(
+      'Order ID,Currency,Product Name',
+    );
     expect(await readTransaction()).toEqual(beforeCategorization);
+    await pauseForVideo();
+    await page.getByRole('button', { name: 'Apply 1 categories' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Undo batch' }),
+    ).toBeVisible();
+    const categorized = await readTransaction();
+    expect(categorized?.category).toBe(
+      providerRequests[0].categories[0].category_id,
+    );
+    expect(categorized?.notes).toBe(beforeCategorization?.notes);
+    expect(categorized?.amount).toBe(beforeCategorization?.amount);
+    await page.getByRole('button', { name: 'Undo batch' }).click();
+    await expect.poll(readTransaction).toEqual(beforeCategorization);
     await pauseForVideo();
   } finally {
     await context.close();
