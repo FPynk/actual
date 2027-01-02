@@ -78,7 +78,6 @@ const rows: AmazonReviewRow[] = [
 test('shows PDF order text in source order and formats Actual amounts for yen', () => {
   render(
     <AmazonMatchReview
-      actualAmountScale
       rows={[
         {
           ...rows[0],
@@ -168,6 +167,60 @@ test('warns and prevents confirming more than 1,000 selected transactions', asyn
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
+test('previews PDF selection counts including rows hidden by search without attaching', async () => {
+  const user = userEvent.setup();
+  const onPreviewSelected = vi.fn();
+  render(
+    <AmazonMatchReview rows={rows} onPreviewSelected={onPreviewSelected} />,
+  );
+  await user.type(screen.getByRole('searchbox'), 'spatulas');
+  await user.click(screen.getByRole('button', { name: 'Review selected (2)' }));
+  expect(onPreviewSelected).toHaveBeenCalledWith({
+    selectedIds: ['kitchen', 'charger'],
+    hiddenCount: 1,
+  });
+});
+
+test('stages a PDF replacement for review without enabling attachment saving', async () => {
+  const user = userEvent.setup();
+  const onPreviewSelected = vi.fn();
+  const attached = {
+    ...rows[4],
+    options: [charger],
+    attachment: {
+      status: 'different' as const,
+      current: 'Existing PDF text',
+      proposed: 'Updated PDF text',
+      option: charger,
+    },
+  };
+  render(
+    <AmazonMatchReview
+      rows={[attached]}
+      onPreviewSelected={onPreviewSelected}
+    />,
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Compare Amazon details' }),
+  );
+  expect(screen.getByText('Existing PDF text')).toBeInTheDocument();
+  expect(screen.getByText('Updated PDF text')).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Review selected (1)' }));
+  expect(onPreviewSelected).toHaveBeenCalledWith({
+    selectedIds: ['attached'],
+    hiddenCount: 0,
+  });
+  expect(
+    screen.queryByRole('button', { name: /Attach selected/ }),
+  ).not.toBeInTheDocument();
+});
+
 test('never offers selection for conflicts, unmatched, or previously attached rows', async () => {
   const user = userEvent.setup();
   render(<AmazonMatchReview rows={rows} />);
@@ -251,6 +304,26 @@ test('explains when a refund is already attached elsewhere', async () => {
   ).toBeInTheDocument();
 });
 
+test('explains when ZIP refund matching is unavailable for a currency', async () => {
+  const user = userEvent.setup();
+  render(
+    <AmazonMatchReview
+      rows={[
+        {
+          ...rows[3],
+          amount: 500000,
+          currency: 'JPY',
+          reason: 'unsupported-refund-currency',
+        },
+      ]}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  expect(
+    screen.getByText('Refund matching is unavailable for this currency.'),
+  ).toBeInTheDocument();
+});
+
 test('passes the entire selection only on an enabled attach press', async () => {
   const user = userEvent.setup();
   const onAttachSelected = vi.fn();
@@ -310,7 +383,7 @@ test('shows the full amount for a currency without fractional minor units', asyn
           date: '2026-11-30',
           payee: 'Amazon Japan',
           account: 'Visa',
-          amount: -1899,
+          amount: -189900,
           currency: 'JPY',
           status: 'matched',
           options: [charger],
@@ -392,6 +465,153 @@ test('requires explicit approval for a manual amount mismatch and preserves the 
   });
 });
 
+test('allows a matched purchase to be corrected using another imported order', async () => {
+  const user = userEvent.setup();
+  const onSelectionChange = vi.fn();
+  const row = { ...rows[0], manualOptions: [kitchen, charger] };
+  render(
+    <AmazonMatchReview rows={[row]} onSelectionChange={onSelectionChange} />,
+  );
+
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search imported Amazon orders' }),
+    'order-charger',
+  );
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Difference: $34.12');
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }),
+  );
+  expect(onSelectionChange).toHaveBeenLastCalledWith({
+    selectedIds: ['kitchen'],
+    hiddenCount: 0,
+  });
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Use this order anyway' }),
+  );
+  expect(screen.getByText('Selected: order-charger')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Hide choices' }));
+  expect(screen.getByText('USB-C charging cable')).toBeInTheDocument();
+  expect(screen.queryByText(/Kitchen spatulas/)).not.toBeInTheDocument();
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search Amazon match results' }),
+    'order-charger',
+  );
+  expect(screen.getByText('Selected: order-charger')).toBeInTheDocument();
+});
+
+test('does not offer order search for a matched row without an order pool', () => {
+  render(<AmazonMatchReview rows={[rows[0]]} />);
+  expect(
+    screen.queryByRole('button', { name: 'Search Amazon orders' }),
+  ).not.toBeInTheDocument();
+});
+
+test('allows a conflicted purchase to search beyond suggested orders', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[2],
+    manualOptions: [{ ...kitchen, orderId: 'alternate-order', amount: 1899 }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Search all Amazon orders' }),
+  );
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search imported Amazon orders' }),
+    'alternate-order',
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Show suggested options' }),
+  );
+  expect(screen.getByText('Order order-charger')).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Search all Amazon orders' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  expect(screen.getByText('Selected: alternate-order')).toBeInTheDocument();
+});
+
+test('shows the qualifying date used for a suggested purchase match', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[0],
+    options: [{ ...kitchen, qualifyingDate: '2026-12-02', dateGapDays: 1 }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'View order details' }));
+  expect(screen.getByText(/Matching date: 2026-12-02/)).toBeInTheDocument();
+});
+
+test('shows the qualifying shipment date when reviewing a conflict', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[2],
+    options: [{ ...charger, qualifyingDate: '2026-12-02', dateGapDays: 3 }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  expect(screen.getByText(/Matching date: 2026-12-02/)).toBeInTheDocument();
+});
+
+test('shows imported ZIP item prices in expanded order details', async () => {
+  const user = userEvent.setup();
+  const row = { ...rows[0], options: [{ ...kitchen, lineTotals: ['53.11'] }] };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'View order details' }));
+  expect(screen.getByText(/53\.11 USD/)).toBeInTheDocument();
+});
+
+test('preserves fractional CLP line totals in the attachment selection', async () => {
+  const user = userEvent.setup();
+  const onAttachSelected = vi.fn();
+  const row = {
+    ...rows[0],
+    currency: 'CLP',
+    amount: -12349,
+    snapshot: {
+      id: 'kitchen',
+      account: 'a',
+      date: '2026-12-01',
+      amount: -12349,
+      payee: null,
+      payeeName: 'Amazon',
+      notes: null,
+    },
+    options: [
+      { ...kitchen, amount: 12349, currency: 'CLP', lineTotals: ['123.49'] },
+    ],
+  };
+  render(
+    <AmazonMatchReview rows={[row]} onAttachSelected={onAttachSelected} />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Attach selected (1)' }));
+  expect(
+    onAttachSelected.mock.calls[0][0].entries[0].details.items[0].lineTotal,
+  ).toContain('123.49');
+});
+
+test('shows imported ZIP item prices when searching orders manually', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[3],
+    manualOptions: [{ ...kitchen, lineTotals: ['53.11'], currency: 'USD' }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  expect(screen.getByText(/53\.11 USD/)).toBeInTheDocument();
+});
+
 test('shows fractional stored yen amounts accurately in PDF mismatch warnings', async () => {
   const user = userEvent.setup();
   const row = {
@@ -400,7 +620,7 @@ test('shows fractional stored yen amounts accurately in PDF mismatch warnings', 
     currency: 'JPY',
     manualOptions: [{ ...kitchen, amount: 500000, currency: 'JPY' }],
   };
-  render(<AmazonMatchReview rows={[row]} actualAmountScale />);
+  render(<AmazonMatchReview rows={[row]} />);
   await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
   expect(screen.getByText(/4,999\.99/)).toBeInTheDocument();
   await user.click(
@@ -412,7 +632,7 @@ test('shows fractional stored yen amounts accurately in PDF mismatch warnings', 
   expect(dialog).toHaveTextContent(/Difference: .*0\.01/);
 });
 
-test('retains existing ZIP currency formatting in mismatch warnings', async () => {
+test('preserves Actual fractional amounts in ZIP currency mismatch warnings', async () => {
   const user = userEvent.setup();
   const row = {
     ...rows[3],
@@ -427,8 +647,8 @@ test('retains existing ZIP currency formatting in mismatch warnings', async () =
   );
   await user.click(screen.getByRole('button', { name: 'Select' }));
   const dialog = screen.getByRole('dialog');
-  expect(dialog).toHaveTextContent(/Bank charge: .*123/);
-  expect(dialog).not.toHaveTextContent('123.45');
+  expect(dialog).toHaveTextContent(/Bank charge: .*123\.45/);
+  expect(dialog).toHaveTextContent(/Difference: .*0\.45/);
 });
 
 test('requires an explicit replacement choice and does not reselect it with Select all', async () => {
@@ -452,6 +672,9 @@ test('requires an explicit replacement choice and does not reselect it with Sele
   );
   expect(screen.getByText('Old details')).toBeInTheDocument();
   expect(screen.getByText('New details')).toBeInTheDocument();
+  expect(
+    screen.getByText(/edits inside the Amazon markers will be overwritten/i),
+  ).toBeInTheDocument();
   await user.click(
     screen.getByRole('button', { name: 'Replace Amazon details' }),
   );
@@ -459,6 +682,142 @@ test('requires an explicit replacement choice and does not reselect it with Sele
   await user.click(screen.getByRole('button', { name: 'Deselect all' }));
   await user.click(screen.getByRole('button', { name: 'Select all' }));
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+});
+
+test('explains why a PDF cannot replace protected Amazon details', async () => {
+  const user = userEvent.setup();
+  const attached = {
+    ...rows[4],
+    attachment: {
+      status: 'unavailable' as const,
+      pdfBlockReason: 'not-pdf-only' as const,
+    },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  expect(
+    screen.getByText(/PDF cannot replace priced or uncertain Amazon details/),
+  ).toBeInTheDocument();
+});
+
+test('explains why an unfamiliar Amazon Notes block cannot be replaced', async () => {
+  const user = userEvent.setup();
+  const attached = {
+    ...rows[4],
+    attachment: { status: 'unavailable' as const, unsafeZipReplacement: true },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  expect(
+    screen.getByText(/existing Amazon Notes are incomplete or unfamiliar/),
+  ).toBeInTheDocument();
+});
+
+test('requires confirmation when a replacement amount differs from the transaction', async () => {
+  const user = userEvent.setup();
+  const attached = {
+    ...rows[4],
+    options: [kitchen],
+    attachment: {
+      status: 'different' as const,
+      current: 'Old details',
+      proposed: 'New details',
+      option: kitchen,
+    },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Compare Amazon details' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  expect(screen.getByRole('dialog')).toHaveTextContent('Difference: $34.12');
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }),
+  );
+  expect(
+    screen.queryByText('Replacement selected; nothing has been saved.'),
+  ).not.toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Use this order anyway' }),
+  );
+  expect(
+    screen.getByText('Replacement selected; nothing has been saved.'),
+  ).toBeInTheDocument();
+});
+
+test('requires mismatch confirmation when ZIP yen amounts use different units from Actual', async () => {
+  const user = userEvent.setup();
+  const option = { ...charger, amount: 500000, currency: 'JPY' };
+  const attached = {
+    ...rows[4],
+    currency: 'JPY',
+    amount: -5000,
+    options: [option],
+    attachment: {
+      status: 'different' as const,
+      current: 'Old details',
+      proposed: 'New details',
+      option,
+    },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Compare Amazon details' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  const dialog = screen.getByRole('dialog', { name: 'Amounts do not match' });
+  expect(dialog).toHaveTextContent('5,000');
+  expect(dialog).toHaveTextContent('50');
+});
+
+test('does not warn when a normalized ZIP yen purchase equals the bank charge', async () => {
+  const user = userEvent.setup();
+  const option = { ...charger, amount: 500000, currency: 'JPY' };
+  const attached = {
+    ...rows[4],
+    currency: 'JPY',
+    amount: -500000,
+    options: [option],
+    attachment: {
+      status: 'different' as const,
+      current: 'Old details',
+      proposed: 'New details',
+      option,
+    },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Compare Amazon details' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  expect(
+    screen.queryByRole('dialog', { name: 'Amounts do not match' }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByText('Replacement selected; nothing has been saved.'),
+  ).toBeInTheDocument();
 });
 
 test('deselection clears a manual radio choice using the keyboard', async () => {

@@ -6,11 +6,17 @@ import {
 import type { AmazonExport } from './amazon-export';
 import {
   amazonRefundKey,
+  canReplaceAmazonPurchaseWithZip,
   parseAmazonNotes,
   planAmazonNoteUpdate,
+  planAmazonPdfNotePreview,
 } from './amazon-notes';
-import type { AmazonAttachmentSnapshot } from './amazon-notes';
+import type {
+  AmazonAttachmentSnapshot,
+  AmazonPdfNotePreview,
+} from './amazon-notes';
 import type { reconcileAmazonPdfOrders } from './amazon-pdf-batch';
+import { amazonReviewProductText } from './amazon-review-product-text';
 
 export type AmazonMatchingData =
   | AmazonExport
@@ -68,6 +74,11 @@ export type AmazonReviewRow = AmazonTransaction & {
     current?: string;
     proposed?: string;
     option?: AmazonReviewOption;
+    unsafeZipReplacement?: boolean;
+    pdfBlockReason?: Extract<
+      AmazonPdfNotePreview,
+      { status: 'blocked' }
+    >['reason'];
   };
   reason?:
     | 'purchase-conflict'
@@ -77,6 +88,7 @@ export type AmazonReviewRow = AmazonTransaction & {
     | 'unknown-refund-destination'
     | 'already-attached-refund'
     | 'unidentified-refund'
+    | 'unsupported-refund-currency'
     | 'no-eligible-purchase'
     | 'no-eligible-refund'
     | 'zero-amount';
@@ -150,7 +162,7 @@ function collectOrders(data: AmazonMatchingData) {
           : {}),
       });
     }
-    return orders;
+    return filterUsableOrders(orders);
   }
   for (const item of data.orderItems) {
     const currency = normalizeCurrency(item.currency);
@@ -169,14 +181,33 @@ function collectOrders(data: AmazonMatchingData) {
       };
       orders.set(key, order);
     }
-    order.amount += readMinorUnits(item.total, currency);
+    order.amount += readActualAmount(item.total, currency);
     if (!Number.isSafeInteger(order.amount)) order.amount = NaN;
     order.products.push(item.productName);
     order.lineTotals.push(item.total);
     order.orderDates.add(item.orderDate);
     order.shipDates.add(item.shipDate);
   }
-  return orders;
+  return filterUsableOrders(orders);
+}
+
+function filterUsableOrders<
+  T extends {
+    orderId: string;
+    products: string[];
+    unsegmentedProductText?: UnsegmentedProductText;
+  },
+>(orders: Map<string, T>) {
+  return new Map(
+    [...orders].filter(([, order]) => {
+      const text = amazonReviewProductText(order);
+      return (
+        /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(order.orderId) &&
+        text.length > 0 &&
+        text.every(item => item.trim().length > 0)
+      );
+    }),
+  );
 }
 
 function refundDestination(value: string | null) {
@@ -228,6 +259,48 @@ function calendarDay(value: string, dateFormatter: Intl.DateTimeFormat) {
       `${getPart('year')?.padStart(4, '0')}-${getPart('month')}-${getPart('day')}`,
     ) / millisecondsPerDay
   );
+}
+
+export function countUnmatchedAvailableAmazonOrders(
+  data: AmazonMatchingData,
+  notesIndex: AmazonNotesLookup,
+  rows: readonly AmazonReviewRow[],
+  currency: string,
+  timeZone = 'UTC',
+) {
+  const dateFormatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const suggested = new Set(
+    rows.flatMap(row =>
+      row.status === 'matched' || row.status === 'needs-review'
+        ? row.options
+            .filter(option => option.kind === 'purchase')
+            .map(option => option.orderId)
+        : [],
+    ),
+  );
+  const available = new Set<string>();
+  for (const order of collectOrders(data).values()) {
+    if (
+      !order.currency ||
+      order.currency !== normalizeCurrency(currency) ||
+      !(order.amount > 0) ||
+      !Number.isSafeInteger(order.amount) ||
+      notesIndex.purchaseOwners.get(order.orderId)?.size ||
+      suggested.has(order.orderId) ||
+      ![...order.orderDates, ...order.shipDates].some(date =>
+        Number.isFinite(calendarDay(date, dateFormatter)),
+      )
+    ) {
+      continue;
+    }
+    available.add(order.orderId);
+  }
+  return available.size;
 }
 
 export function matchAmazonTransactions(
@@ -414,6 +487,7 @@ export function matchAmazonTransactions(
     }
   }
 
+  const unsupportedRefundCurrencies = new Set<string>();
   const refunds = new Map<
     string,
     {
@@ -435,6 +509,10 @@ export function matchAmazonTransactions(
       !Number.isFinite(day) ||
       !(amount > 0)
     ) {
+      continue;
+    }
+    if (getDecimalPlaces(currency) !== 2) {
+      unsupportedRefundCurrencies.add(currency);
       continue;
     }
     const refundDate = refund.date.slice(0, 10);
@@ -598,7 +676,19 @@ export function matchAmazonTransactions(
                   },
                 }
             : undefined;
-        const update = details && planAmazonNoteUpdate(currentNotes, details);
+        const unsafeZipReplacement =
+          details?.kind === 'purchase' &&
+          !canReplaceAmazonPurchaseWithZip(currentNotes, details.orderId);
+        const update = unsafeZipReplacement
+          ? undefined
+          : details
+            ? planAmazonNoteUpdate(currentNotes, details)
+            : 'source' in data && option?.kind === 'purchase'
+              ? planAmazonPdfNotePreview(currentNotes, {
+                  orderId: option.orderId,
+                  productText: amazonReviewProductText(option),
+                })
+              : undefined;
         const status =
           update?.status === 'identical'
             ? 'identical'
@@ -619,6 +709,10 @@ export function matchAmazonTransactions(
             proposed:
               proposed?.status === 'attached' ? proposed.block.text : undefined,
             option,
+            ...(unsafeZipReplacement ? { unsafeZipReplacement: true } : {}),
+            ...(update?.status === 'blocked'
+              ? { pdfBlockReason: update.reason }
+              : {}),
           },
         };
       }
@@ -638,7 +732,9 @@ export function matchAmazonTransactions(
               ? 'no-eligible-purchase'
               : amount > 0
                 ? (unavailableRefundTransactions.get(id) ??
-                  'no-eligible-refund')
+                  (unsupportedRefundCurrencies.has(normalizeCurrency(currency))
+                    ? 'unsupported-refund-currency'
+                    : 'no-eligible-refund'))
                 : 'zero-amount',
         };
       }
@@ -664,9 +760,13 @@ export function matchAmazonTransactions(
 }
 
 function formatMinorAmount(amount: number, currency: string) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(
-    amount / 10 ** getDecimalPlaces(currency),
-  );
+  const decimalPlaces = getDecimalPlaces(currency);
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: decimalPlaces,
+    maximumFractionDigits: decimalPlaces,
+  }).format(amount / 10 ** getDecimalPlaces(currency));
 }
 
 function formatNoteAmount(amount: string, currency: string) {

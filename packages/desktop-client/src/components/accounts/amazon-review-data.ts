@@ -2,7 +2,10 @@ import { q, Query } from '@actual-app/core/shared/query';
 
 import { aqlQuery } from '#queries/aqlQuery';
 
-import { matchAmazonTransactions } from './amazon-matcher';
+import {
+  countUnmatchedAvailableAmazonOrders,
+  matchAmazonTransactions,
+} from './amazon-matcher';
 import type { AmazonMatchingData } from './amazon-matcher';
 import { buildAmazonNotesIndex } from './amazon-notes';
 
@@ -89,7 +92,9 @@ export async function findAmazonRegisterMatches({
   );
   signal.throwIfAborted();
 
-  return matchAmazonTransactions(
+  const notesIndex = buildAmazonNotesIndex(existingNotes);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const matchedRows = matchAmazonTransactions(
     rows
       .filter(
         row => !row.starting_balance_flag && !row.transfer_id && !row.is_child,
@@ -112,7 +117,17 @@ export async function findAmazonRegisterMatches({
         },
       })),
     data,
-    buildAmazonNotesIndex(existingNotes),
-    Intl.DateTimeFormat().resolvedOptions().timeZone,
+    notesIndex,
+    timeZone,
   );
+  return {
+    rows: matchedRows,
+    unmatchedAvailableOrderCount: countUnmatchedAvailableAmazonOrders(
+      data,
+      notesIndex,
+      matchedRows,
+      currency,
+      timeZone,
+    ),
+  };
 }

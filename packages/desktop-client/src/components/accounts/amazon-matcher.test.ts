@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AmazonExport } from './amazon-export';
 import {
+  countUnmatchedAvailableAmazonOrders,
   matchAmazonTransactions,
   summarizeAmazonExport,
 } from './amazon-matcher';
@@ -63,6 +64,148 @@ function amazonExport(
 }
 
 describe('matchAmazonTransactions', () => {
+  it('excludes malformed orders from suggestions, manual candidates and available counts', () => {
+    const data = amazonExport([
+      item({ orderId: '?', total: '53.11' }),
+      item({ orderId: 'empty', productName: '', total: '53.11' }),
+    ]);
+    const rows = matchAmazonTransactions(
+      [transaction('charge')],
+      data,
+      emptyNotes,
+    );
+    expect(rows[0].status).toBe('unmatched');
+    expect(rows[0].manualOptions).toEqual([]);
+    expect(
+      countUnmatchedAvailableAmazonOrders(data, emptyNotes, rows, 'USD'),
+    ).toBe(0);
+  });
+  it('retains fractional CLP line totals in a ZIP upgrade preview', () => {
+    const orderId = '111-1234567-1234567';
+    const notes = `[Amazon Order: ${orderId}]\nSource: Order history PDF\nProduct text:\n  > Old item\n[/Amazon]`;
+    const rows = matchAmazonTransactions(
+      [transaction('charge', { currency: 'CLP', amount: -12349 })],
+      amazonExport([item({ orderId, currency: 'CLP', total: '123.49' })]),
+      buildAmazonNotesIndex([{ id: 'charge', notes }]),
+    );
+    expect(rows[0].attachment?.proposed).toContain('123.49');
+  });
+  it.each(['JPY', 'KRW', 'IRR'])(
+    'matches ZIP %s purchases in Actual units and excludes unsafe refunds',
+    currency => {
+      const data = amazonExport(
+        [item({ currency, total: '5000' })],
+        [refund({ currency, amount: '5000', date: '2026-12-01' })],
+      );
+      const rows = matchAmazonTransactions(
+        [
+          transaction('correct', { currency, amount: -500000 }),
+          transaction('smaller', { currency, amount: -5000 }),
+          transaction('credit', { currency, amount: 500000 }),
+          transaction('small-credit', { currency, amount: 5000 }),
+        ],
+        data,
+        emptyNotes,
+      );
+      expect(rows.map(row => row.status)).toEqual([
+        'matched',
+        'unmatched',
+        'unmatched',
+        'unmatched',
+      ]);
+      expect(rows[0].options[0].amount).toBe(500000);
+      expect(rows[2].reason).toBe('unsupported-refund-currency');
+    },
+  );
+  it('does not stage a legacy JPY refund replacement or alter its identity', () => {
+    const notes =
+      '[Amazon Refund: order-1]\nRefund date: 2026-12-01\nRefund amount: JPY 5000\n[/Amazon]';
+    const data = amazonExport(
+      [],
+      [refund({ currency: 'JPY', amount: '5000', date: '2026-12-01' })],
+    );
+    const rows = matchAmazonTransactions(
+      [transaction('credit', { currency: 'JPY', amount: 500000 })],
+      data,
+      buildAmazonNotesIndex([{ id: 'credit', notes }]),
+    );
+    expect(rows[0].attachment?.status).toBe('unavailable');
+    expect(rows[0].attachment?.current).toBe(notes);
+  });
+  it('does not stage a ZIP replacement for an unknown same-order Notes block', () => {
+    const notes = '[Amazon Order: order-1]\nUser annotation\n[/Amazon]';
+    const rows = matchAmazonTransactions(
+      [transaction('charge')],
+      amazonExport([item()]),
+      buildAmazonNotesIndex([{ id: 'charge', notes }]),
+    );
+    expect(rows[0].attachment?.status).toBe('unavailable');
+    expect(rows[0].attachment?.unsafeZipReplacement).toBe(true);
+  });
+  it('previews an eligible same-order PDF replacement while protecting priced ZIP details', () => {
+    const orderId = '111-1234567-1234567';
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [
+          {
+            status: 'valid',
+            orderId,
+            date: '2026-11-29',
+            total: '53.11',
+            products: ['New item'],
+          },
+        ],
+        'USD',
+      ),
+    };
+    const pdfNotes = `[Amazon Order: ${orderId}]\nSource: Order history PDF\nProduct text:\n  > Old item\n[/Amazon]`;
+    const zipNotes = `[Amazon Order: ${orderId}]\nSource: Order history PDF\n- Old item ($53.11)\n[/Amazon]`;
+    const rowFor = (notes: string) =>
+      matchAmazonTransactions(
+        [transaction('charge')],
+        data,
+        buildAmazonNotesIndex([{ id: 'charge', notes }]),
+      )[0];
+    expect(rowFor(pdfNotes).attachment).toMatchObject({
+      status: 'different',
+      current: pdfNotes,
+      proposed: `[Amazon Order: ${orderId}]\nSource: Order history PDF\nProduct text:\n  > New item\n[/Amazon]`,
+    });
+    expect(rowFor(zipNotes).attachment).toMatchObject({
+      status: 'unavailable',
+      pdfBlockReason: 'not-pdf-only',
+    });
+  });
+  it('counts distinct valid unowned orders without suggestions once at review start', () => {
+    const data = amazonExport([
+      item({ orderId: 'suggested', total: '53.11' }),
+      item({ orderId: 'unused', total: '10.00' }),
+      item({ orderId: 'unused', total: '5.00' }),
+      item({ orderId: 'owned', total: '12.00' }),
+      item({ orderId: 'invalid', total: '0.00' }),
+      item({ orderId: 'foreign', currency: 'JPY', total: '99' }),
+      item({
+        orderId: 'undated',
+        orderDate: 'invalid',
+        shipDate: 'invalid',
+        total: '11.00',
+      }),
+    ]);
+    const notes = {
+      ...emptyNotes,
+      purchaseOwners: new Map([['owned', new Set(['other'])]]),
+    };
+    const rows = matchAmazonTransactions(
+      [transaction('charge'), transaction('other-charge')],
+      data,
+      notes,
+    );
+    expect(rows[0].status).toBe('needs-review');
+    expect(countUnmatchedAvailableAmazonOrders(data, notes, rows, 'USD')).toBe(
+      1,
+    );
+  });
   it('matches the entire PDF order on its order date and preserves unsegmented product text', () => {
     const sections = [
       { productIndex: 0, before: 'Water filter', after: 'replacement kit' },
@@ -499,7 +642,8 @@ describe('matchAmazonTransactions', () => {
   it('uses Actual precision and never rounds excess-precision line amounts', () => {
     const rows = matchAmazonTransactions(
       [
-        transaction('yen', { amount: -15, currency: 'JPY' }),
+        transaction('yen', { amount: -1500, currency: 'JPY' }),
+        transaction('yen-small', { amount: -15, currency: 'JPY' }),
         transaction('usd'),
       ],
       amazonExport([
@@ -508,7 +652,11 @@ describe('matchAmazonTransactions', () => {
       ]),
       emptyNotes,
     );
-    expect(rows.map(row => row.status)).toEqual(['matched', 'unmatched']);
+    expect(rows.map(row => row.status)).toEqual([
+      'matched',
+      'unmatched',
+      'unmatched',
+    ]);
   });
 
   it('leaves equally close charges for review', () => {

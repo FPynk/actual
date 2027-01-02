@@ -21,8 +21,8 @@ export type AmazonReviewSelection = {
 
 type AmazonMatchReviewProps = {
   rows: readonly AmazonReviewRow[];
-  actualAmountScale?: boolean;
   onSelectionChange?: (selection: AmazonReviewSelection) => void;
+  onPreviewSelected?: (selection: AmazonReviewSelection) => void;
   onAttachSelected?: (
     selection: AmazonReviewSelection & { entries: AmazonAttachmentSelection[] },
   ) => void;
@@ -54,9 +54,9 @@ const controls: CSSProperties = {
 
 export function AmazonMatchReview({
   rows,
-  actualAmountScale = false,
   onSelectionChange,
   onAttachSelected,
+  onPreviewSelected,
 }: AmazonMatchReviewProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage;
@@ -139,7 +139,11 @@ export function AmazonMatchReview({
   const visibleRows = rows.filter(
     row =>
       (filter === 'all' || row.status === filter) &&
-      matchesSearch(row, query, locale, actualAmountScale),
+      matchesSearch(
+        choices.has(row.id) ? { ...row, options: [choices.get(row.id)!] } : row,
+        query,
+        locale,
+      ),
   );
   const sortedRows = [...visibleRows].sort((left, right) => {
     let difference: number;
@@ -309,6 +313,9 @@ export function AmazonMatchReview({
               const canResolve =
                 row.status === 'needs-review' ||
                 (row.status === 'unmatched' && row.amount < 0) ||
+                (row.status === 'matched' &&
+                  row.amount < 0 &&
+                  Boolean(row.manualOptions?.length)) ||
                 (row.status === 'previously-attached' &&
                   row.attachment?.status === 'different');
               const isResolving = resolving.has(row.id);
@@ -353,18 +360,12 @@ export function AmazonMatchReview({
                     </td>
                     <td style={cell}>
                       <FinancialText as="span">
-                        {formatAmount(
-                          row.amount,
-                          row.currency,
-                          locale,
-                          actualAmountScale,
-                        )}
+                        {formatAmount(row.amount, row.currency, locale)}
                       </FinancialText>
                     </td>
                     <td style={cell}>
                       <AmazonReviewItems
-                        row={row}
-                        actualAmountScale={actualAmountScale}
+                        row={choice ? { ...row, options: [choice] } : row}
                         isExpanded={isExpanded}
                         isConflict={isConflict}
                         onToggle={() =>
@@ -388,7 +389,8 @@ export function AmazonMatchReview({
                             ? t('Hide choices')
                             : row.status === 'previously-attached'
                               ? t('Compare Amazon details')
-                              : row.status === 'unmatched'
+                              : row.status === 'unmatched' ||
+                                  row.status === 'matched'
                                 ? t('Search Amazon orders')
                                 : t('Review options')}
                         </Button>
@@ -405,9 +407,21 @@ export function AmazonMatchReview({
                       {row.status === 'previously-attached' &&
                         row.attachment?.status === 'unavailable' && (
                           <div>
-                            <Trans>
-                              No comparable details were found in this export.
-                            </Trans>
+                            {row.attachment.unsafeZipReplacement ? (
+                              <Trans>
+                                Replacement is unavailable because the existing
+                                Amazon Notes are incomplete or unfamiliar.
+                              </Trans>
+                            ) : row.attachment.pdfBlockReason ? (
+                              <Trans>
+                                PDF cannot replace priced or uncertain Amazon
+                                details.
+                              </Trans>
+                            ) : (
+                              <Trans>
+                                No comparable details were found in this export.
+                              </Trans>
+                            )}
                           </div>
                         )}
                     </td>
@@ -426,7 +440,6 @@ export function AmazonMatchReview({
                       <td colSpan={6} style={{ ...cell, padding: '12px 24px' }}>
                         <AmazonReviewResolution
                           row={row}
-                          actualAmountScale={actualAmountScale}
                           selected={choice}
                           isReserved={option => isReserved(option, row.id)}
                           onChoose={option => choose(row, option)}
@@ -523,9 +536,13 @@ export function AmazonMatchReview({
           isDisabled={
             !selectedIds.length ||
             selectedIds.length > maxAmazonAttachmentBatchSize ||
-            !onAttachSelected
+            (!onAttachSelected && !onPreviewSelected)
           }
           onPress={() => {
+            if (onPreviewSelected) {
+              onPreviewSelected(selection);
+              return;
+            }
             const entries = rows.flatMap(row => {
               const option = selectedOption(row);
               if (!option || !row.snapshot || deselected.has(row.id)) return [];
@@ -545,6 +562,8 @@ export function AmazonMatchReview({
                 new Intl.NumberFormat('en-US', {
                   style: 'currency',
                   currency: row.currency,
+                  minimumFractionDigits: getDecimalPlaces(row.currency),
+                  maximumFractionDigits: getDecimalPlaces(row.currency),
                 }).format(amount / 10 ** getDecimalPlaces(row.currency));
               const details =
                 option.kind === 'purchase'
@@ -581,7 +600,9 @@ export function AmazonMatchReview({
             onAttachSelected?.({ ...selection, entries });
           }}
         >
-          {t('Attach selected ({{count}})', { count: selectedIds.length })}
+          {onPreviewSelected
+            ? t('Review selected ({{count}})', { count: selectedIds.length })
+            : t('Attach selected ({{count}})', { count: selectedIds.length })}
         </Button>
         {!onAttachSelected && (
           <div style={{ flexBasis: '100%', color: theme.tableTextSubdued }}>
@@ -598,13 +619,11 @@ export function AmazonMatchReview({
 
 function AmazonReviewItems({
   row,
-  actualAmountScale,
   isExpanded,
   isConflict,
   onToggle,
 }: {
   row: AmazonReviewRow;
-  actualAmountScale: boolean;
   isExpanded: boolean;
   isConflict: boolean;
   onToggle: () => void;
@@ -632,6 +651,9 @@ function AmazonReviewItems({
     ),
     'no-eligible-purchase': t('No exact purchase match within 3 days.'),
     'no-eligible-refund': t('No qualifying Amazon refund.'),
+    'unsupported-refund-currency': t(
+      'Refund matching is unavailable for this currency.',
+    ),
     'zero-amount': t('A zero-amount transaction cannot be matched.'),
   };
   const explanation = reason ? explanations[reason] : undefined;
@@ -695,10 +717,14 @@ function AmazonReviewItems({
                   option.amount,
                   row.currency,
                   i18n.resolvedLanguage,
-                  actualAmountScale,
                 )}
               </FinancialText>
             </div>
+            {option.qualifyingDate && (
+              <div>
+                {t('Matching date: {{date}}', { date: option.qualifyingDate })}
+              </div>
+            )}
             {option.kind === 'refund' && option.products.length > 0 && (
               <strong>
                 <Trans>Original order items</Trans>
@@ -707,6 +733,8 @@ function AmazonReviewItems({
             <ProductNames
               products={option.products}
               unsegmented={option.unsegmentedProductText}
+              lineTotals={option.lineTotals}
+              currency={option.currency ?? row.currency}
               expanded
             />
           </div>
@@ -729,10 +757,14 @@ function AmazonReviewItems({
 function ProductNames({
   products,
   unsegmented,
+  lineTotals,
+  currency,
   expanded,
 }: {
   products: readonly string[];
   unsegmented?: AmazonReviewOption['unsegmentedProductText'];
+  lineTotals?: readonly string[];
+  currency?: string;
   expanded: boolean;
 }) {
   const text = amazonReviewProductText({
@@ -762,6 +794,12 @@ function ProductNames({
           }
         >
           {product}
+          {expanded && !unsegmented && lineTotals?.[index] && (
+            <span>
+              {' '}
+              · {lineTotals[index]} {currency}
+            </span>
+          )}
         </li>
       ))}
     </ul>
@@ -784,17 +822,10 @@ function toggleId(ids: ReadonlySet<string>, id: string) {
   return next;
 }
 
-function formatAmount(
-  amount: number,
-  currency: string,
-  locale?: string,
-  actualAmountScale = false,
-) {
+function formatAmount(amount: number, currency: string, locale?: string) {
   const decimalPlaces = getDecimalPlaces(currency);
   const displayedPlaces =
-    actualAmountScale && amount % 100 !== 0
-      ? Math.max(2, decimalPlaces)
-      : decimalPlaces;
+    amount % 100 !== 0 ? Math.max(2, decimalPlaces) : decimalPlaces;
   const options: Intl.NumberFormatOptions = {
     minimumFractionDigits: displayedPlaces,
     maximumFractionDigits: displayedPlaces,
@@ -803,27 +834,17 @@ function formatAmount(
     options.style = 'currency';
     options.currency = currency;
   }
-  return new Intl.NumberFormat(locale, options).format(
-    amount / (actualAmountScale ? 100 : 10 ** decimalPlaces),
-  );
+  return new Intl.NumberFormat(locale, options).format(amount / 100);
 }
 
-function matchesSearch(
-  row: AmazonReviewRow,
-  query: string,
-  locale?: string,
-  actualAmountScale = false,
-) {
+function matchesSearch(row: AmazonReviewRow, query: string, locale?: string) {
   if (!query) return true;
   return [
     row.payee,
     row.account,
     row.date,
-    formatAmount(row.amount, row.currency, locale, actualAmountScale),
-    (
-      row.amount /
-      (actualAmountScale ? 100 : 10 ** getDecimalPlaces(row.currency))
-    ).toString(),
+    formatAmount(row.amount, row.currency, locale),
+    (row.amount / 100).toString(),
     ...row.options.flatMap(option => [
       option.orderId,
       ...option.products,
