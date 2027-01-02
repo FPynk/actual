@@ -75,6 +75,41 @@ const rows: AmazonReviewRow[] = [
   },
 ];
 
+test('shows PDF order text in source order and formats Actual amounts for yen', () => {
+  render(
+    <AmazonMatchReview
+      actualAmountScale
+      rows={[
+        {
+          ...rows[0],
+          amount: -500000,
+          currency: 'JPY',
+          options: [
+            {
+              ...kitchen,
+              amount: 500000,
+              products: ['First item', 'Last item'],
+              unsegmentedProductText: [
+                {
+                  before: 'Page one text',
+                  after: 'Page two text',
+                  productIndex: 1,
+                },
+              ],
+            },
+          ],
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText(/5,000/)).toBeInTheDocument();
+  const list = screen.getByText('First item').parentElement;
+  expect(list).toHaveTextContent(
+    /First item.*Page one text.*Page two text.*Last item/,
+  );
+  expect(list).toHaveTextContent('item boundaries may be unclear');
+});
+
 test('retains deselections and counts hidden selected rows across search and tabs', async () => {
   const user = userEvent.setup();
   const onSelectionChange = vi.fn();
@@ -355,6 +390,45 @@ test('requires explicit approval for a manual amount mismatch and preserves the 
     selectedIds: ['unmatched'],
     hiddenCount: 0,
   });
+});
+
+test('shows fractional stored yen amounts accurately in PDF mismatch warnings', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[3],
+    amount: -499999,
+    currency: 'JPY',
+    manualOptions: [{ ...kitchen, amount: 500000, currency: 'JPY' }],
+  };
+  render(<AmazonMatchReview rows={[row]} actualAmountScale />);
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  expect(screen.getByText(/4,999\.99/)).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent(/Bank charge: .*4,999\.99/);
+  expect(dialog).toHaveTextContent(/Difference: .*0\.01/);
+});
+
+test('retains existing ZIP currency formatting in mismatch warnings', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[3],
+    amount: -12345,
+    currency: 'CLP',
+    manualOptions: [{ ...kitchen, amount: 12300, currency: 'CLP' }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent(/Bank charge: .*123/);
+  expect(dialog).not.toHaveTextContent('123.45');
 });
 
 test('requires an explicit replacement choice and does not reselect it with Select all', async () => {

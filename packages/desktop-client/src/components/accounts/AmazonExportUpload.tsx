@@ -22,6 +22,7 @@ export function AmazonExportUpload({
   canMatch,
   onFindMatches,
   onReset,
+  onStagedChange,
 }: {
   accountName: string;
   currencyCode: string;
@@ -32,6 +33,7 @@ export function AmazonExportUpload({
     currency: string,
   ) => void;
   onReset: () => void;
+  onStagedChange: (staged: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [upload, setUpload] = useState<Upload>();
@@ -39,6 +41,7 @@ export function AmazonExportUpload({
   const activeRead = useRef<AbortController | null>(null);
 
   useEffect(() => () => activeRead.current?.abort(), []);
+  useEffect(() => onStagedChange(Boolean(upload)), [upload, onStagedChange]);
 
   async function openFiles(files: FileList | null) {
     if (!files?.length) return;

@@ -106,6 +106,7 @@ test.describe('Accounts', () => {
     accountPage = await navigation.goToAccountPage('All accounts');
     await accountPage.waitFor();
     await page.getByRole('button', { name: 'Amazon Review' }).click();
+    await page.getByRole('button', { name: 'Amazon export ZIP' }).click();
     const input = page.getByLabel('Amazon export ZIP');
     await page.screenshot({
       path: test.info().outputPath('amazon-zip-chooser.png'),
@@ -181,11 +182,13 @@ test.describe('Accounts', () => {
       page.getByRole('button', { name: 'Find matches' }),
     ).toBeVisible();
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await page.getByRole('button', { name: 'Discard and leave' }).click();
     await expect(accountPage.accountName).toHaveText('All Accounts');
     await page.getByRole('button', { name: 'Amazon Review' }).click();
     await expect(
       page.getByRole('button', { name: 'Find matches' }),
-    ).toHaveCount(0);
+    ).toBeDisabled();
+    await page.getByRole('button', { name: 'Amazon export ZIP' }).click();
 
     const yenExport = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
     await yenExport.add(
@@ -292,6 +295,7 @@ test.describe('Accounts', () => {
     );
     const zip = await writer.close();
     await page.getByRole('button', { name: 'Amazon Review' }).click();
+    await page.getByRole('button', { name: 'Amazon export ZIP' }).click();
     await page.getByLabel('Amazon export ZIP').setInputFiles({
       name: 'synthetic-fin134.zip',
       mimeType: 'application/zip',
@@ -374,6 +378,12 @@ test.describe('Accounts', () => {
       .getByRole('button', { name: 'Confirm attachments' })
       .click();
     await expect(page.getByText('4 transactions updated.')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Order history PDFs' }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Undo', exact: true }),
+    ).toBeVisible();
     await page.screenshot({
       path: test.info().outputPath('fin135-success.png'),
     });
@@ -391,6 +401,7 @@ test.describe('Accounts', () => {
     await expect(page.getByText('Amazon attachments undone.')).toBeVisible();
     expect(await readFixtureTransactions()).toEqual(beforeReview);
     await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await page.getByRole('button', { name: 'Discard and leave' }).click();
     await expect(
       accountPage.transactionTableRow
         .filter({ hasText: 'FIN134 fixture conflict' })
@@ -482,6 +493,7 @@ test.describe('Accounts', () => {
     const search = page.getByPlaceholder('Search', { exact: true });
     async function upload() {
       await open.click();
+      await page.getByRole('button', { name: 'Amazon export ZIP' }).click();
       await page.getByLabel('Amazon export ZIP').setInputFiles(file);
       await expect(find).toBeVisible();
       const currency = page.getByLabel(
@@ -679,6 +691,7 @@ test.describe('Accounts', () => {
     };
     const openReview = async () => {
       await page.getByRole('button', { name: 'Amazon Review' }).click();
+      await page.getByRole('button', { name: 'Amazon export ZIP' }).click();
       await page.getByLabel('Amazon export ZIP').setInputFiles(file);
       await expect(
         page.getByText('Order history', { exact: true }),
@@ -798,6 +811,7 @@ test.describe('Accounts', () => {
       .getByPlaceholder('Search', { exact: true })
       .fill('FIN136 large fixture');
     await page.getByRole('button', { name: 'Amazon Review' }).click();
+    await page.getByRole('button', { name: 'Amazon export ZIP' }).click();
     await page.getByLabel('Amazon export ZIP').setInputFiles({
       name: 'synthetic-large-orders.zip',
       mimeType: 'application/zip',
