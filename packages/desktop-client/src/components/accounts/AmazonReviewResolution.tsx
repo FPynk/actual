@@ -25,6 +25,7 @@ export function AmazonReviewResolution({
   const { t, i18n } = useTranslation();
   const [query, setQuery] = useState('');
   const [warning, setWarning] = useState<AmazonReviewOption>();
+  const [searchAllOrders, setSearchAllOrders] = useState(false);
   const format = (amount: number) => {
     const decimalPlaces = getDecimalPlaces(row.currency);
     const displayedPlaces =
@@ -190,7 +191,10 @@ export function AmazonReviewResolution({
   }
 
   const manual =
-    (row.status === 'unmatched' || row.status === 'matched') && row.amount < 0;
+    (row.status === 'unmatched' ||
+      row.status === 'matched' ||
+      searchAllOrders) &&
+    row.amount < 0;
   const options = manual ? (row.manualOptions ?? []) : row.options;
   if (!manual && row.status !== 'needs-review') return null;
   const available = options.filter(option =>
@@ -210,6 +214,13 @@ export function AmazonReviewResolution({
   return (
     <div>
       <div style={{ display: 'grid', gap: 8, paddingBlock: 8 }}>
+        {row.status === 'needs-review' && row.amount < 0 && (
+          <Button onPress={() => setSearchAllOrders(value => !value)}>
+            {searchAllOrders
+              ? t('Show suggested options')
+              : t('Search all Amazon orders')}
+          </Button>
+        )}
         {manual && (
           <input
             type="search"

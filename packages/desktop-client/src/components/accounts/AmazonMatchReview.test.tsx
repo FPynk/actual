@@ -426,6 +426,26 @@ test('allows a matched purchase to be corrected using another imported order', a
   expect(screen.queryByText(/Kitchen spatulas/)).not.toBeInTheDocument();
 });
 
+test('allows a conflicted purchase to search beyond suggested orders', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[2],
+    manualOptions: [{ ...kitchen, orderId: 'alternate-order', amount: 1899 }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Search all Amazon orders' }),
+  );
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search imported Amazon orders' }),
+    'alternate-order',
+  );
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  expect(screen.getByText('Selected: alternate-order')).toBeInTheDocument();
+});
+
 test('shows the qualifying date used for a suggested purchase match', async () => {
   const user = userEvent.setup();
   const row = {
