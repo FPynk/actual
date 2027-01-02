@@ -16,7 +16,6 @@ import type {
   AmazonPdfNotePreview,
 } from './amazon-notes';
 import type { reconcileAmazonPdfOrders } from './amazon-pdf-batch';
-import { amazonReviewProductText } from './amazon-review-product-text';
 
 export type AmazonMatchingData =
   | AmazonExport
@@ -24,12 +23,6 @@ export type AmazonMatchingData =
       source: 'pdf';
       orders: ReturnType<typeof reconcileAmazonPdfOrders>['orders'];
     };
-
-type UnsegmentedProductText = NonNullable<
-  ReturnType<
-    typeof reconcileAmazonPdfOrders
-  >['orders'][number]['unsegmentedProductText']
->;
 
 type AmazonTransaction = {
   id: string;
@@ -58,7 +51,7 @@ export type AmazonReviewOption = {
   kind: 'purchase' | 'refund';
   currency?: string;
   lineTotals?: readonly string[];
-  unsegmentedProductText?: UnsegmentedProductText;
+  hasUnsegmentedProductText?: boolean;
   matchDates?: readonly string[];
   qualifyingDate?: string;
   dateGapDays?: number;
@@ -137,7 +130,7 @@ function collectOrders(data: AmazonMatchingData) {
       amount: number;
       orderDates: Set<string>;
       shipDates: Set<string>;
-      unsegmentedProductText?: UnsegmentedProductText;
+      hasUnsegmentedProductText?: boolean;
     }
   >();
   if ('source' in data) {
@@ -157,8 +150,8 @@ function collectOrders(data: AmazonMatchingData) {
         lineTotals: [],
         orderDates: new Set(order.date ? [order.date] : []),
         shipDates: new Set(),
-        ...(order.unsegmentedProductText
-          ? { unsegmentedProductText: order.unsegmentedProductText }
+        ...(order.hasUnsegmentedProductText
+          ? { hasUnsegmentedProductText: true }
           : {}),
       });
     }
@@ -195,12 +188,11 @@ function filterUsableOrders<
   T extends {
     orderId: string;
     products: string[];
-    unsegmentedProductText?: UnsegmentedProductText;
   },
 >(orders: Map<string, T>) {
   return new Map(
     [...orders].filter(([, order]) => {
-      const text = amazonReviewProductText(order);
+      const text = order.products;
       return (
         /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(order.orderId) &&
         text.length > 0 &&
@@ -389,8 +381,8 @@ export function matchAmazonTransactions(
         products: order.products,
         lineTotals: order.lineTotals,
         matchDates: [...new Set(dates)].map(isoDay),
-        ...(order.unsegmentedProductText
-          ? { unsegmentedProductText: order.unsegmentedProductText }
+        ...(order.hasUnsegmentedProductText
+          ? { hasUnsegmentedProductText: true }
           : {}),
         currency: order.currency,
         kind: 'purchase',
@@ -435,8 +427,8 @@ export function matchAmazonTransactions(
           ),
           products: order.products,
           lineTotals: order.lineTotals,
-          ...(order.unsegmentedProductText
-            ? { unsegmentedProductText: order.unsegmentedProductText }
+          ...(order.hasUnsegmentedProductText
+            ? { hasUnsegmentedProductText: true }
             : {}),
           currency: order.currency,
           kind: 'purchase',
@@ -686,7 +678,7 @@ export function matchAmazonTransactions(
             : 'source' in data && option?.kind === 'purchase'
               ? planAmazonPdfNotePreview(currentNotes, {
                   orderId: option.orderId,
-                  productText: amazonReviewProductText(option),
+                  productText: option.products,
                 })
               : undefined;
         const status =

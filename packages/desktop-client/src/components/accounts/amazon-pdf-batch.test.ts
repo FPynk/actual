@@ -79,7 +79,19 @@ describe('reconcileAmazonPdfOrders', () => {
       ],
     };
     const result = reconcileAmazonPdfOrders([observation], 'USD');
-    expect(result.orders).toEqual([{ ...observation, currency: 'USD' }]);
+    expect(result.orders).toEqual([
+      {
+        ...purchase,
+        products: [
+          'Wireless headphones',
+          'Blue edition',
+          'Synthetic pencil',
+          'Hard graphite',
+        ],
+        hasUnsegmentedProductText: true,
+        currency: 'USD',
+      },
+    ]);
     expect(result.skippedCount).toBe(0);
   });
 
@@ -89,7 +101,19 @@ describe('reconcileAmazonPdfOrders', () => {
       'USD',
     );
     expect(result.orders).toEqual([
-      { ...withUnsegmentedText, currency: 'USD' },
+      {
+        ...purchase,
+        products: [
+          'Mug',
+          'Wireless headphones',
+          'Blue edition',
+          'Notebook',
+          'Synthetic pencil',
+          'Hard graphite',
+        ],
+        hasUnsegmentedProductText: true,
+        currency: 'USD',
+      },
     ]);
     expect(result.duplicateCount).toBe(1);
     expect(result.skippedCount).toBe(0);
@@ -114,6 +138,31 @@ describe('reconcileAmazonPdfOrders', () => {
     expect(result.conflictingOrderIds).toEqual([purchase.orderId]);
   });
 
+  it('quarantines equal visible text with different page-break boundaries', () => {
+    const first = {
+      ...purchase,
+      products: ['Kettle'],
+      unsegmentedProductText: [
+        { before: 'Mug', after: 'Blue', productIndex: 0 },
+      ],
+    };
+    const second = {
+      ...purchase,
+      products: ['Mug'],
+      unsegmentedProductText: [
+        { before: 'Blue', after: 'Kettle', productIndex: 1 },
+      ],
+    };
+    for (const observations of [
+      [first, second],
+      [second, first],
+    ]) {
+      const result = reconcileAmazonPdfOrders(observations, 'USD');
+      expect(result.orders).toEqual([]);
+      expect(result.conflictingOrderIds).toEqual([purchase.orderId]);
+    }
+  });
+
   it('normalizes an explicit equal before position but preserves a different before position', () => {
     const copies = [
       withUnsegmentedText,
@@ -134,7 +183,19 @@ describe('reconcileAmazonPdfOrders', () => {
       ],
     };
     expect(reconcileAmazonPdfOrders([different], 'USD').orders).toEqual([
-      { ...different, currency: 'USD' },
+      {
+        ...purchase,
+        products: [
+          'Wireless headphones',
+          'Mug',
+          'Blue edition',
+          'Notebook',
+          'Synthetic pencil',
+          'Hard graphite',
+        ],
+        hasUnsegmentedProductText: true,
+        currency: 'USD',
+      },
     ]);
     expect(
       reconcileAmazonPdfOrders([withUnsegmentedText, different], 'USD')

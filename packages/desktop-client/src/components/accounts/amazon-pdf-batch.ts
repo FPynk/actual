@@ -1,6 +1,7 @@
 import { currencies } from '@actual-app/core/shared/currencies';
 
 import type { AmazonPdfOrderObservation } from './amazon-pdf-geometry';
+import { amazonReviewProductText } from './amazon-review-product-text';
 
 export const MAX_AMAZON_PDF_OBSERVATIONS = 5000;
 
@@ -79,7 +80,12 @@ export function reconcileAmazonPdfOrders(
     groups.set(observation.orderId, group);
   }
 
-  const orders: Array<ValidAmazonPdfOrder & { currency: string }> = [];
+  const orders: Array<
+    Omit<ValidAmazonPdfOrder, 'unsegmentedProductText'> & {
+      currency: string;
+      hasUnsegmentedProductText?: true;
+    }
+  > = [];
   const conflictingOrderIds: string[] = [];
   let duplicateCount = 0;
   let skippedCount = 0;
@@ -107,7 +113,13 @@ export function reconcileAmazonPdfOrders(
       skippedCount++;
       continue;
     }
-    orders.push({ ...first, currency });
+    const { unsegmentedProductText, ...order } = first;
+    orders.push({
+      ...order,
+      products: amazonReviewProductText(first),
+      currency,
+      ...(unsegmentedProductText ? { hasUnsegmentedProductText: true } : {}),
+    });
   }
   return { orders, conflictingOrderIds, duplicateCount, skippedCount };
 }

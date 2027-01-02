@@ -249,8 +249,14 @@ describe('matchAmazonTransactions', () => {
           amount: 5311,
           qualifyingDate: '2026-11-29',
           dateGapDays: 3,
-          products: ['Foil'],
-          unsegmentedProductText: sections,
+          products: [
+            'Water filter',
+            'replacement kit',
+            'Extra',
+            'Foil',
+            'text',
+          ],
+          hasUnsegmentedProductText: true,
         },
       ],
     });
@@ -260,7 +266,7 @@ describe('matchAmazonTransactions', () => {
     ]);
     expect(rows.map(row => row.id)).not.toContain('credit');
     expect(rows[1].manualOptions?.[0]).toMatchObject({
-      unsegmentedProductText: sections,
+      hasUnsegmentedProductText: true,
       matchDates: ['2026-11-29'],
     });
   });

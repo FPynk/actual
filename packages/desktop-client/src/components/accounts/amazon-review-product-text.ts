@@ -1,7 +1,7 @@
-import type { AmazonReviewOption } from './amazon-matcher';
+import type { AmazonPdfOrderObservation } from './amazon-pdf-geometry';
 
 export function amazonReviewProductText(
-  option: Pick<AmazonReviewOption, 'products' | 'unsegmentedProductText'>,
+  option: Extract<AmazonPdfOrderObservation, { status: 'valid' }>,
 ) {
   return Array.from({ length: option.products.length + 1 }, (_, index) => [
     ...(option.unsegmentedProductText ?? []).flatMap(section => [

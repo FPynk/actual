@@ -70,14 +70,8 @@ it('preserves split PDF product text under its original order without assigning 
     date: '2000-02-26',
     total: '14.00',
     currency: 'USD',
-    products: [],
-    unsegmentedProductText: [
-      {
-        productIndex: 0,
-        before: 'Item 04 Variant',
-        after: 'continuation Variant',
-      },
-    ],
+    products: ['Item 04 Variant', 'continuation Variant'],
+    hasUnsegmentedProductText: true,
   });
   expect(
     parseAmazonPdfPages([pages[0]]).find(
@@ -128,14 +122,8 @@ it('keeps separate adjacent products as order text without using the page number
       date: '2000-02-26',
       total: '14.00',
       currency: 'USD',
-      products: [],
-      unsegmentedProductText: [
-        {
-          productIndex: 0,
-          before: 'Glass water pitcher',
-          after: 'Cotton tea towel',
-        },
-      ],
+      products: ['Glass water pitcher', 'Cotton tea towel'],
+      hasUnsegmentedProductText: true,
     },
   ]);
 });
@@ -166,19 +154,13 @@ it('keeps two independent seams from extracted PDF text in order through reconci
     orderId,
     date: '2000-02-26',
     total: '14.00',
-    products: [],
-    unsegmentedProductText: [
-      {
-        productIndex: 0,
-        before: 'Item 04 Variant',
-        after: 'continuation Variant',
-      },
-      {
-        productIndex: 0,
-        before: 'Synthetic pencil Graphite',
-        after: 'Hard graphite Variant',
-      },
+    products: [
+      'Item 04 Variant',
+      'continuation Variant',
+      'Synthetic pencil Graphite',
+      'Hard graphite Variant',
     ],
+    hasUnsegmentedProductText: true,
   });
 });
 
