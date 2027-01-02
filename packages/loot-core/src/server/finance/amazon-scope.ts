@@ -129,6 +129,7 @@ function validFilters(filters: readonly ObjectExpression[]) {
         }
         return entries.every(([op, val]) => {
           if (op === '$transform') {
+            if (val === undefined) return true;
             if (kind === 'text') return val === '$lower';
             if (kind !== 'amount') return false;
             return (

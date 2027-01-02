@@ -2,6 +2,7 @@ import * as connection from '#platform/server/connection';
 import * as db from '#server/db';
 import { runHandler, runMutator } from '#server/mutators';
 import * as sync from '#server/sync';
+import { conditionsToAQL } from '#server/transactions/transaction-rules';
 import { clearUndo, redo, undo, withUndo } from '#server/undo';
 
 import { app } from './app';
@@ -265,6 +266,28 @@ test.each([
         token,
         scope: { ...scope, filters: [filter] },
         selections: [pdfSelection('one', '111-1111111-1111111')],
+      }),
+    ).toEqual({ status: 'applied', count: 1 });
+  },
+);
+
+test.each(['hasTags', 'hasAnyTag'] as const)(
+  'supports the actual structured-cloned %s register filter',
+  async op => {
+    const entry = pdfSelection('one', '111-1111111-1111111');
+    entry.snapshot.notes = 'personal #fixture';
+    await runMutator(() =>
+      db.updateTransaction({ id: 'one', notes: entry.snapshot.notes }),
+    );
+    const { filters, errors } = conditionsToAQL([
+      { field: 'notes', op, value: '#fixture' },
+    ]);
+    expect(errors).toEqual([]);
+    expect(
+      await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        token,
+        scope: { ...scope, filters: structuredClone(filters) },
+        selections: [entry],
       }),
     ).toEqual({ status: 'applied', count: 1 });
   },
