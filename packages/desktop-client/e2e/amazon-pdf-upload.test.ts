@@ -27,10 +27,30 @@ test('reviews and attaches synthetic PDF page-break text with undo', async ({
   });
   await addE2EInitScripts(context);
   const page = await context.newPage();
-  const providerRequests: string[] = [];
+  const providerRequests: Array<{
+    candidates: Array<{ candidate_id: string; notes?: string }>;
+    categories: Array<{ category_id: string }>;
+  }> = [];
   await page.route('**/finance/categorize', async route => {
-    providerRequests.push(route.request().url());
-    await route.abort();
+    const request = route.request().postDataJSON();
+    providerRequests.push(request);
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'ok',
+        data: {
+          proposals: request.candidates.map(
+            (candidate: { candidate_id: string }) => ({
+              candidate_id: candidate.candidate_id,
+              category_id: request.categories[0].category_id,
+              confidence: 'high',
+              explanation: 'Synthetic suggestion.',
+            }),
+          ),
+          usage: null,
+        },
+      }),
+    });
   });
   const pause = async () => {
     if (video) await page.waitForTimeout(1800);
@@ -38,7 +58,29 @@ test('reviews and attaches synthetic PDF page-break text with undo', async ({
   try {
     await page.goto('/');
     await new ConfigurationPage(page).createTestFile();
-    await page.evaluate(async () => {
+    const transactionId = await page.evaluate(async () => {
+      const categories = await window.$send('get-categories');
+      const category = categories.list.find(item => item.name === 'Food');
+      if (!category) throw new Error('Missing synthetic category');
+      const settings = JSON.stringify({
+        categoryGuidance: {},
+        categoryIds: [category.id],
+        masterPrompt: 'Choose the most suitable category.',
+        model: 'gpt-4.1-mini',
+      });
+      await window.$send('set-server-url', {
+        url: new URL('/', window.location.href).origin,
+        validate: false,
+      });
+      await window.$send('subscribe-set-token', { token: 'synthetic-token' });
+      await window.$send('save-prefs', { cloudFileId: 'synthetic-file-id' });
+      await window.$send('preferences/save', {
+        id: 'finance.openai-categorization',
+        value: settings,
+      });
+      window.__actionsForMenu.mergeSyncedPrefs({
+        'finance.openai-categorization': settings,
+      });
       const account = (await window.$send('accounts-get')).find(
         row => row.name === 'Bank of America',
       );
@@ -46,10 +88,11 @@ test('reviews and attaches synthetic PDF page-break text with undo', async ({
       const payee = await window.$send('payee-create', {
         name: 'Amazon Mktpl*PDFDEMO',
       });
+      const id = crypto.randomUUID();
       await window.$send('transactions-batch-update', {
         added: [
           {
-            id: crypto.randomUUID(),
+            id,
             account: account.id,
             date: '2000-02-26',
             payee,
@@ -58,7 +101,20 @@ test('reviews and attaches synthetic PDF page-break text with undo', async ({
           },
         ],
       });
+      return id;
     });
+    const readTransaction = () =>
+      page.evaluate(async id => {
+        const { data } = await window.$query(
+          window
+            .$q('transactions')
+            .filter({ id })
+            .select(['id', 'notes', 'amount', 'category']),
+        );
+        return data[0];
+      }, transactionId);
+    const originalTransaction = await readTransaction();
+    const readNotes = async () => (await readTransaction())?.notes;
     const account = await new Navigation(page).goToAccountPage(
       'Bank of America',
     );
@@ -174,22 +230,18 @@ test('reviews and attaches synthetic PDF page-break text with undo', async ({
     });
     await expect(selectionPreview).toContainText('Total transactions: 1');
     await pause();
-    const readNotes = async () =>
-      page.evaluate(async () => {
-        const { data } = await window.$query(
-          window
-            .$q('transactions')
-            .filter({ notes: { $like: 'Synthetic PDF demo%' } })
-            .select(['notes']),
-        );
-        return data[0]?.notes;
-      });
-    expect(await readNotes()).toBe('Synthetic PDF demo');
+    expect(await readTransaction()).toEqual(originalTransaction);
     await selectionPreview
       .getByRole('button', { name: 'Confirm attachments' })
       .click();
     await expect(page.getByText('1 transactions updated.')).toBeVisible();
     const notes = await readNotes();
+    const pdfTransaction = await readTransaction();
+    expect(pdfTransaction).toMatchObject({
+      id: transactionId,
+      amount: originalTransaction?.amount,
+      category: originalTransaction?.category,
+    });
     expect(notes).toContain('Source: Order history PDF');
     expect(notes).toContain('Item 04 Variant');
     expect(notes).toContain('continuation Variant');
@@ -229,24 +281,71 @@ test('reviews and attaches synthetic PDF page-break text with undo', async ({
     const upgradeCurrency = page.getByLabel(
       'Currency of the transactions in this budget',
     );
-    if (await upgradeCurrency.isVisible())
+    if (await upgradeCurrency.isVisible()) {
       await upgradeCurrency.selectOption('USD');
+    }
     await page.getByRole('button', { name: 'Find matches' }).click();
     await page.getByRole('button', { name: 'Previously attached 1' }).click();
     await page.getByRole('button', { name: 'Compare Amazon details' }).click();
     await pause();
     await page.getByRole('button', { name: 'Replace Amazon details' }).click();
     await page.getByRole('button', { name: 'Attach selected (1)' }).click();
+    expect(await readTransaction()).toEqual(pdfTransaction);
     await page
       .getByRole('dialog', { name: 'Confirm Amazon attachments' })
       .getByRole('button', { name: 'Confirm attachments' })
       .click();
     await expect(page.getByText('1 transactions updated.')).toBeVisible();
     expect(await readNotes()).toContain('Synthetic upgraded item');
+    expect(await readNotes()).not.toContain('Source: Order history PDF');
+    expect(await readTransaction()).toMatchObject({
+      id: transactionId,
+      amount: pdfTransaction?.amount,
+      category: pdfTransaction?.category,
+    });
     expect(providerRequests).toHaveLength(0);
     await pause();
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect.poll(readNotes).toBe(notes);
+    await expect.poll(readTransaction).toEqual(pdfTransaction);
+    expect(providerRequests).toHaveLength(0);
+    await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await page.getByRole('button', { name: 'Discard and leave' }).click();
+    await page.getByRole('button', { name: 'Auto-categorize' }).click();
+    await page
+      .getByRole('button', { name: 'Review eligible transactions' })
+      .click();
+    expect(providerRequests).toHaveLength(0);
+    await page
+      .getByRole('checkbox', {
+        name: 'I understand and want to generate suggestions for this run',
+      })
+      .check();
+    await page.getByRole('button', { name: 'Generate suggestions' }).click();
+    await expect(page.getByText('1 suggestions selected.')).toBeVisible();
+    expect(providerRequests).toHaveLength(1);
+    expect(providerRequests[0].candidates).toHaveLength(1);
+    expect(providerRequests[0].candidates[0].notes).toBe(notes);
+    expect(Object.keys(providerRequests[0]).sort()).toEqual([
+      'candidates',
+      'categories',
+      'categorization_instruction',
+      'model',
+    ]);
+    expect(Object.keys(providerRequests[0].candidates[0]).sort()).toEqual([
+      'account',
+      'amount',
+      'candidate_id',
+      'currency',
+      'date',
+      'description',
+      'direction',
+      'notes',
+      'payee',
+    ]);
+    expect(JSON.stringify(providerRequests[0])).not.toContain(
+      'synthetic-amazon-wrapped-title.pdf',
+    );
+    expect(await readNotes()).toBe(notes);
     await pause();
   } finally {
     await context.close();
