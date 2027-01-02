@@ -7,7 +7,6 @@ import { theme } from '@actual-app/components/theme';
 import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
 
 import type { AmazonReviewOption, AmazonReviewRow } from './amazon-matcher';
-import { amazonReviewProductText } from './amazon-review-product-text';
 
 export function AmazonReviewResolution({
   row,
@@ -192,14 +191,7 @@ export function AmazonReviewResolution({
   const options = manual ? (row.manualOptions ?? []) : row.options;
   if (!manual && row.status !== 'needs-review') return null;
   const available = options.filter(option =>
-    [
-      option.orderId,
-      ...option.products,
-      ...(option.unsegmentedProductText ?? []).flatMap(section => [
-        section.before,
-        section.after,
-      ]),
-    ].some(value =>
+    [option.orderId, ...option.products].some(value =>
       value
         .toLocaleLowerCase(i18n.resolvedLanguage)
         .includes(
@@ -284,7 +276,7 @@ export function AmazonReviewResolution({
                 </p>
               )}
               <ul style={{ marginBlock: 4, paddingInlineStart: 20 }}>
-                {option.unsegmentedProductText && (
+                {option.hasUnsegmentedProductText && (
                   <li>
                     <Trans>
                       Product text includes a page break; item boundaries may be
@@ -292,10 +284,10 @@ export function AmazonReviewResolution({
                     </Trans>
                   </li>
                 )}
-                {amazonReviewProductText(option).map((product, index) => (
+                {option.products.map((product, index) => (
                   <li key={`${index}:${product}`}>
                     {product}
-                    {!option.unsegmentedProductText &&
+                    {!option.hasUnsegmentedProductText &&
                       option.lineTotals?.[index] && (
                         <span>
                           {' '}

@@ -11,7 +11,6 @@ import { FinancialText } from '#components/FinancialText';
 
 import type { AmazonReviewOption, AmazonReviewRow } from './amazon-matcher';
 import type { AmazonAttachmentSelection } from './amazon-notes';
-import { amazonReviewProductText } from './amazon-review-product-text';
 import { AmazonReviewResolution } from './AmazonReviewResolution';
 
 export type AmazonReviewSelection = {
@@ -590,7 +589,7 @@ export function AmazonMatchReview({
                       kind: 'purchase' as const,
                       source: 'pdf' as const,
                       orderId: option.orderId,
-                      productText: amazonReviewProductText(option),
+                      productText: option.products,
                       amount: option.amount,
                       date: option.date,
                       currency: option.currency ?? row.currency,
@@ -733,7 +732,7 @@ function AmazonReviewItems({
           )}
           <ProductNames
             products={firstOption.products}
-            unsegmented={firstOption.unsegmentedProductText}
+            unsegmented={firstOption.hasUnsegmentedProductText}
             expanded={false}
           />
         </>
@@ -772,7 +771,7 @@ function AmazonReviewItems({
             )}
             <ProductNames
               products={option.products}
-              unsegmented={option.unsegmentedProductText}
+              unsegmented={option.hasUnsegmentedProductText}
               lineTotals={option.lineTotals}
               currency={option.currency ?? row.currency}
               expanded
@@ -802,15 +801,11 @@ function ProductNames({
   expanded,
 }: {
   products: readonly string[];
-  unsegmented?: AmazonReviewOption['unsegmentedProductText'];
+  unsegmented?: boolean;
   lineTotals?: readonly string[];
   currency?: string;
   expanded: boolean;
 }) {
-  const text = amazonReviewProductText({
-    products,
-    unsegmentedProductText: unsegmented,
-  });
   return (
     <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
       {unsegmented && (
@@ -820,7 +815,7 @@ function ProductNames({
           </Trans>
         </li>
       )}
-      {text.map((product, index) => (
+      {products.map((product, index) => (
         <li
           key={`${index}:${product}`}
           style={
@@ -885,13 +880,6 @@ function matchesSearch(row: AmazonReviewRow, query: string, locale?: string) {
     row.date,
     formatAmount(row.amount, row.currency, locale),
     (row.amount / 100).toString(),
-    ...row.options.flatMap(option => [
-      option.orderId,
-      ...option.products,
-      ...(option.unsegmentedProductText ?? []).flatMap(section => [
-        section.before,
-        section.after,
-      ]),
-    ]),
+    ...row.options.flatMap(option => [option.orderId, ...option.products]),
   ].some(value => value.toLocaleLowerCase(locale).includes(query));
 }

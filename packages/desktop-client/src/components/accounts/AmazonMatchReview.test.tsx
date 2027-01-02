@@ -100,11 +100,16 @@ test('builds a structured PDF selection preserving multiple page breaks without 
               ...kitchen,
               orderId: '111-1111111-1111111',
               currency: 'USD',
-              products: ['First', 'Middle', 'Last'],
-              unsegmentedProductText: [
-                { productIndex: 1, before: 'Before 1', after: 'After 1' },
-                { productIndex: 2, before: 'Before 2', after: 'After 2' },
+              products: [
+                'First',
+                'Before 1',
+                'After 1',
+                'Middle',
+                'Before 2',
+                'After 2',
+                'Last',
               ],
+              hasUnsegmentedProductText: true,
             },
           ],
         },
@@ -153,14 +158,13 @@ test('shows PDF order text in source order and formats Actual amounts for yen', 
             {
               ...kitchen,
               amount: 500000,
-              products: ['First item', 'Last item'],
-              unsegmentedProductText: [
-                {
-                  before: 'Page one text',
-                  after: 'Page two text',
-                  productIndex: 1,
-                },
+              products: [
+                'First item',
+                'Page one text',
+                'Page two text',
+                'Last item',
               ],
+              hasUnsegmentedProductText: true,
             },
           ],
         },
@@ -173,6 +177,39 @@ test('shows PDF order text in source order and formats Actual amounts for yen', 
     /First item.*Page one text.*Page two text.*Last item/,
   );
   expect(list).toHaveTextContent('item boundaries may be unclear');
+});
+
+test('finds a page-break fragment in both review and manual order search', async () => {
+  const user = userEvent.setup();
+  const option = {
+    ...kitchen,
+    products: ['First item', 'Distinct continuation'],
+    hasUnsegmentedProductText: true,
+  };
+  render(
+    <AmazonMatchReview
+      source="pdf"
+      rows={[{ ...rows[0], options: [option], manualOptions: [option] }]}
+    />,
+  );
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search Amazon match results' }),
+    'Distinct continuation',
+  );
+  expect(screen.getByText('Distinct continuation')).toBeInTheDocument();
+  await user.clear(
+    screen.getByRole('searchbox', { name: 'Search Amazon match results' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search imported Amazon orders' }),
+    'Distinct continuation',
+  );
+  expect(screen.getAllByText('Distinct continuation').length).toBeGreaterThan(
+    0,
+  );
 });
 
 test('retains deselections and counts hidden selected rows across search and tabs', async () => {

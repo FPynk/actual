@@ -31,6 +31,17 @@ const unsegmented = {
     { productIndex: 0, before: 'Synthetic notebook', after: 'Large edition' },
   ],
 };
+const reconciledUnsegmented = {
+  ...order,
+  products: [
+    'Synthetic headphones',
+    'Blue edition',
+    'Synthetic notebook',
+    'Large edition',
+  ],
+  hasUnsegmentedProductText: true,
+  currency: 'USD',
+};
 
 describe('readAmazonPdfBatch', () => {
   beforeEach(() => {
@@ -159,7 +170,7 @@ describe('readAmazonPdfBatch', () => {
       new AbortController().signal,
     );
     expect(result.ready).toBe(false);
-    expect(result.orders).toEqual([{ ...unsegmented, currency: 'USD' }]);
+    expect(result.orders).toEqual([reconciledUnsegmented]);
     expect(JSON.stringify(result)).not.toContain('Irrelevant unparsed product');
     expect(result.files).toEqual([
       { name: file.name, error: 'no-text' },
@@ -184,7 +195,7 @@ describe('readAmazonPdfBatch', () => {
     );
     expect(result.ready).toBe(true);
     expect(result.files[0]).toMatchObject({ validCount: 1, skippedCount: 0 });
-    expect(result.orders).toEqual([{ ...unsegmented, currency: 'USD' }]);
+    expect(result.orders).toEqual([reconciledUnsegmented]);
     expect(parse).toHaveBeenCalledOnce();
     expect(extract).toHaveBeenCalledOnce();
   });
