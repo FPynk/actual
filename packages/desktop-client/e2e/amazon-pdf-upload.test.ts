@@ -9,6 +9,7 @@ import { Navigation } from './page-models/navigation';
 test('reviews and attaches synthetic PDF page-break text with undo', async ({
   browser,
 }) => {
+  test.setTimeout(120_000);
   const video = process.env.AMAZON_DEMO_VIDEO === '1';
   const context = await browser.newContext({
     baseURL:
@@ -26,6 +27,11 @@ test('reviews and attaches synthetic PDF page-break text with undo', async ({
   });
   await addE2EInitScripts(context);
   const page = await context.newPage();
+  const providerRequests: string[] = [];
+  await page.route('**/finance/categorize', async route => {
+    providerRequests.push(route.request().url());
+    await route.abort();
+  });
   const pause = async () => {
     if (video) await page.waitForTimeout(1800);
   };
@@ -188,8 +194,59 @@ test('reviews and attaches synthetic PDF page-break text with undo', async ({
     expect(notes).toContain('Item 04 Variant');
     expect(notes).toContain('continuation Variant');
     await pause();
+    expect(providerRequests).toHaveLength(0);
+    await page.getByRole('button', { name: 'Back to Accounts' }).click();
+    await page.getByRole('button', { name: 'Amazon Review' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Order history PDFs' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Amazon export ZIP' }).click();
+    const upgrade = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+    await upgrade.add(
+      'Your Amazon Orders/Order History.csv',
+      new TextReader(
+        'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity\n000-0000000-0000004,USD,Synthetic upgraded item,14.00,2000-02-26,2000-02-26,Closed,1',
+      ),
+    );
+    await upgrade.add(
+      'Your Returns & Refunds/Refund Details.csv',
+      new TextReader(
+        'Order ID,Currency,Refund Amount,Refund Date,Payment Status\n',
+      ),
+    );
+    await upgrade.add(
+      'Additional Data/Your Orders.Returns.1/Your Orders.Returns.1.csv',
+      new TextReader(
+        'Order ID,Currency Code,Refund Amount,Refund Destination\n',
+      ),
+    );
+    await page.getByLabel('Amazon export ZIP').setInputFiles({
+      name: 'synthetic-upgrade.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await (await upgrade.close()).arrayBuffer()),
+    });
+    await expect(page.getByText('✓ Found', { exact: true })).toHaveCount(3);
+    const upgradeCurrency = page.getByLabel(
+      'Currency of the transactions in this budget',
+    );
+    if (await upgradeCurrency.isVisible())
+      await upgradeCurrency.selectOption('USD');
+    await page.getByRole('button', { name: 'Find matches' }).click();
+    await page.getByRole('button', { name: 'Previously attached 1' }).click();
+    await page.getByRole('button', { name: 'Compare Amazon details' }).click();
+    await pause();
+    await page.getByRole('button', { name: 'Replace Amazon details' }).click();
+    await page.getByRole('button', { name: 'Attach selected (1)' }).click();
+    await page
+      .getByRole('dialog', { name: 'Confirm Amazon attachments' })
+      .getByRole('button', { name: 'Confirm attachments' })
+      .click();
+    await expect(page.getByText('1 transactions updated.')).toBeVisible();
+    expect(await readNotes()).toContain('Synthetic upgraded item');
+    expect(providerRequests).toHaveLength(0);
+    await pause();
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect.poll(readNotes).toBe('Synthetic PDF demo');
+    await expect.poll(readNotes).toBe(notes);
     await pause();
   } finally {
     await context.close();
