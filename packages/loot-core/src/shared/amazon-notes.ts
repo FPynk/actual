@@ -353,7 +353,9 @@ function isUnambiguouslyPdfOnlyPurchase(block: AmazonNoteBlock): boolean {
       line =>
         line.startsWith('  > ') &&
         !/\(\s*[+-]?\d[\d,]*(?:\.\d+)?\s*\)/.test(line) &&
-        !/\b\d+[.,]\d{2,}\b/u.test(line) &&
+        !/\b\d+[.,]\d{2,}\b(?![\s-]*(?:inches|inch|in|mm|cm|km|m|oz|kg|lbs|lb|feet|ft|yd)\b)/iu.test(
+          line,
+        ) &&
         !currencies.some(
           ({ code, symbol }) =>
             hasCurrencyAmount(line, code) || hasCurrencyAmount(line, symbol),

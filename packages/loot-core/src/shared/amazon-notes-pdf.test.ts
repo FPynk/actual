@@ -36,6 +36,8 @@ describe('PDF Notes preview', () => {
   });
   it.each([
     '3.5mm Audio Cable',
+    'Synthetic Cable, 10.25-inch',
+    'Synthetic Cable, 10.25 inches',
     'USB 3.0 Hub',
     'Try New Tool 12',
     'Lego 12-pack',
