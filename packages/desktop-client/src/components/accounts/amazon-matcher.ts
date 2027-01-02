@@ -230,6 +230,47 @@ function calendarDay(value: string, dateFormatter: Intl.DateTimeFormat) {
   );
 }
 
+export function countUnmatchedAvailableAmazonOrders(
+  data: AmazonMatchingData,
+  notesIndex: AmazonNotesLookup,
+  rows: readonly AmazonReviewRow[],
+  currency: string,
+  timeZone = 'UTC',
+) {
+  const dateFormatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const suggested = new Set(
+    rows.flatMap(row =>
+      row.status === 'matched' || row.status === 'needs-review'
+        ? row.options
+            .filter(option => option.kind === 'purchase')
+            .map(option => option.orderId)
+        : [],
+    ),
+  );
+  const available = new Set<string>();
+  for (const order of collectOrders(data).values()) {
+    if (
+      !order.currency ||
+      order.currency !== normalizeCurrency(currency) ||
+      !(order.amount > 0) ||
+      !Number.isSafeInteger(order.amount) ||
+      notesIndex.purchaseOwners.get(order.orderId)?.size ||
+      suggested.has(order.orderId) ||
+      ![...order.orderDates, ...order.shipDates].some(date =>
+        Number.isFinite(calendarDay(date, dateFormatter)),
+      )
+    )
+      continue;
+    available.add(order.orderId);
+  }
+  return available.size;
+}
+
 export function matchAmazonTransactions(
   transactions: readonly AmazonTransaction[],
   data: AmazonMatchingData,

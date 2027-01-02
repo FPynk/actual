@@ -69,6 +69,7 @@ type MatchStage =
       rows: AmazonReviewRow[];
       source: 'pdf' | 'zip';
       currency: string;
+      unmatchedAvailableOrderCount: number;
     }
   | {
       status: 'success';
@@ -160,18 +161,26 @@ function AmazonReviewSession({
     const source = 'source' in data && data.source === 'pdf' ? 'pdf' : 'zip';
     setStage({ status: 'matching', filename, source });
     try {
-      const rows = await findAmazonRegisterMatches({
-        scope: getAmazonRegisterScope(
-          selected ? transactions(accountId) : query,
-          showReconciled,
-        ),
-        selectedIds,
-        data,
-        currency,
-        signal: controller.signal,
-      });
+      const { rows, unmatchedAvailableOrderCount } =
+        await findAmazonRegisterMatches({
+          scope: getAmazonRegisterScope(
+            selected ? transactions(accountId) : query,
+            showReconciled,
+          ),
+          selectedIds,
+          data,
+          currency,
+          signal: controller.signal,
+        });
       if (!controller.signal.aborted) {
-        setStage({ status: 'results', filename, rows, source, currency });
+        setStage({
+          status: 'results',
+          filename,
+          rows,
+          source,
+          currency,
+          unmatchedAvailableOrderCount,
+        });
       }
     } catch {
       if (!controller.signal.aborted) setStage({ status: 'error' });
@@ -297,6 +306,22 @@ function AmazonReviewSession({
               : t('Amazon export ZIP')}
             {' · '}
             {stage.currency}
+          </div>
+        )}
+        {stage?.status === 'results' && (
+          <div>
+            {selected
+              ? t('Selected transactions: {{count}}', { count: selected })
+              : typeof total === 'number'
+                ? t('Transactions in scope: {{count}}', { count: total })
+                : null}
+          </div>
+        )}
+        {stage?.status === 'results' && (
+          <div>
+            {t('{{count}} available orders have no suggested transaction', {
+              count: stage.unmatchedAvailableOrderCount,
+            })}
           </div>
         )}
         {stage?.status !== 'success' && (

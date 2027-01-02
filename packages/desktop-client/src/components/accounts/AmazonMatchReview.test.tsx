@@ -424,6 +424,18 @@ test('allows a matched purchase to be corrected using another imported order', a
   await user.click(screen.getByRole('button', { name: 'Hide choices' }));
   expect(screen.getByText('USB-C charging cable')).toBeInTheDocument();
   expect(screen.queryByText(/Kitchen spatulas/)).not.toBeInTheDocument();
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search Amazon match results' }),
+    'order-charger',
+  );
+  expect(screen.getByText('Selected: order-charger')).toBeInTheDocument();
+});
+
+test('does not offer order search for a matched row without an order pool', () => {
+  render(<AmazonMatchReview rows={[rows[0]]} />);
+  expect(
+    screen.queryByRole('button', { name: 'Search Amazon orders' }),
+  ).not.toBeInTheDocument();
 });
 
 test('allows a conflicted purchase to search beyond suggested orders', async () => {
@@ -455,6 +467,28 @@ test('shows the qualifying date used for a suggested purchase match', async () =
   render(<AmazonMatchReview rows={[row]} />);
   await user.click(screen.getByRole('button', { name: 'View order details' }));
   expect(screen.getByText(/Matching date: 2026-12-02/)).toBeInTheDocument();
+});
+
+test('shows imported ZIP item prices in expanded order details', async () => {
+  const user = userEvent.setup();
+  const row = { ...rows[0], options: [{ ...kitchen, lineTotals: ['53.11'] }] };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'View order details' }));
+  expect(screen.getByText(/53\.11 USD/)).toBeInTheDocument();
+});
+
+test('shows imported ZIP item prices when searching orders manually', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[3],
+    manualOptions: [{ ...kitchen, lineTotals: ['53.11'], currency: 'USD' }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  expect(screen.getByText(/53\.11 USD/)).toBeInTheDocument();
 });
 
 test('shows fractional stored yen amounts accurately in PDF mismatch warnings', async () => {

@@ -47,7 +47,8 @@ test('passes reconciled PDF orders through scoped register matching', async () =
         ),
       },
     });
-    expect(result).toMatchObject([
+    expect(result.unmatchedAvailableOrderCount).toBe(0);
+    expect(result.rows).toMatchObject([
       {
         id: 'synthetic-charge',
         status: 'matched',
@@ -116,13 +117,16 @@ test('matches a yen PDF order against Actual fixed-hundredths register amounts',
         ),
       },
     });
-    expect(result[0]).toMatchObject({
+    expect(result.rows[0]).toMatchObject({
       id: 'correct',
       status: 'matched',
       amount: -500000,
       options: [{ amount: 500000 }],
     });
-    expect(result[1]).toMatchObject({ id: 'smaller', status: 'unmatched' });
+    expect(result.rows[1]).toMatchObject({
+      id: 'smaller',
+      status: 'unmatched',
+    });
   } finally {
     read.mockRestore();
   }
@@ -151,7 +155,7 @@ test('queries checked rows without expanding a checked split child into its pare
     expect(registerRead?.filterExpressions).toEqual([
       { id: { $oneof: ['child-only'] } },
     ]);
-    expect(matches).toEqual([]);
+    expect(matches).toEqual({ rows: [], unmatchedAvailableOrderCount: 0 });
   } finally {
     read.mockRestore();
   }

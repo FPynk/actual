@@ -139,7 +139,12 @@ export function AmazonMatchReview({
   const visibleRows = rows.filter(
     row =>
       (filter === 'all' || row.status === filter) &&
-      matchesSearch(row, query, locale, actualAmountScale),
+      matchesSearch(
+        choices.has(row.id) ? { ...row, options: [choices.get(row.id)!] } : row,
+        query,
+        locale,
+        actualAmountScale,
+      ),
   );
   const sortedRows = [...visibleRows].sort((left, right) => {
     let difference: number;
@@ -308,8 +313,10 @@ export function AmazonMatchReview({
                 row.status === 'needs-review' && row.options.length > 1;
               const canResolve =
                 row.status === 'needs-review' ||
-                ((row.status === 'unmatched' || row.status === 'matched') &&
-                  row.amount < 0) ||
+                (row.status === 'unmatched' && row.amount < 0) ||
+                (row.status === 'matched' &&
+                  row.amount < 0 &&
+                  Boolean(row.manualOptions?.length)) ||
                 (row.status === 'previously-attached' &&
                   row.attachment?.status === 'different');
               const isResolving = resolving.has(row.id);
@@ -714,6 +721,8 @@ function AmazonReviewItems({
             <ProductNames
               products={option.products}
               unsegmented={option.unsegmentedProductText}
+              lineTotals={option.lineTotals}
+              currency={option.currency ?? row.currency}
               expanded
             />
           </div>
@@ -736,10 +745,14 @@ function AmazonReviewItems({
 function ProductNames({
   products,
   unsegmented,
+  lineTotals,
+  currency,
   expanded,
 }: {
   products: readonly string[];
   unsegmented?: AmazonReviewOption['unsegmentedProductText'];
+  lineTotals?: readonly string[];
+  currency?: string;
   expanded: boolean;
 }) {
   const text = amazonReviewProductText({
@@ -769,6 +782,12 @@ function ProductNames({
           }
         >
           {product}
+          {expanded && !unsegmented && lineTotals?.[index] && (
+            <span>
+              {' '}
+              · {lineTotals[index]} {currency}
+            </span>
+          )}
         </li>
       ))}
     </ul>

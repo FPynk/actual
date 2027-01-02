@@ -290,7 +290,17 @@ export function AmazonReviewResolution({
                   </li>
                 )}
                 {amazonReviewProductText(option).map((product, index) => (
-                  <li key={`${index}:${product}`}>{product}</li>
+                  <li key={`${index}:${product}`}>
+                    {product}
+                    {!option.unsegmentedProductText &&
+                      option.lineTotals?.[index] && (
+                        <span>
+                          {' '}
+                          · {option.lineTotals[index]}{' '}
+                          {option.currency ?? row.currency}
+                        </span>
+                      )}
+                  </li>
                 ))}
               </ul>
               {reserved && (

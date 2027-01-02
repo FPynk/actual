@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AmazonExport } from './amazon-export';
 import {
+  countUnmatchedAvailableAmazonOrders,
   matchAmazonTransactions,
   summarizeAmazonExport,
 } from './amazon-matcher';
@@ -63,6 +64,35 @@ function amazonExport(
 }
 
 describe('matchAmazonTransactions', () => {
+  it('counts distinct valid unowned orders without suggestions once at review start', () => {
+    const data = amazonExport([
+      item({ orderId: 'suggested', total: '53.11' }),
+      item({ orderId: 'unused', total: '10.00' }),
+      item({ orderId: 'unused', total: '5.00' }),
+      item({ orderId: 'owned', total: '12.00' }),
+      item({ orderId: 'invalid', total: '0.00' }),
+      item({ orderId: 'foreign', currency: 'JPY', total: '99' }),
+      item({
+        orderId: 'undated',
+        orderDate: 'invalid',
+        shipDate: 'invalid',
+        total: '11.00',
+      }),
+    ]);
+    const notes = {
+      ...emptyNotes,
+      purchaseOwners: new Map([['owned', new Set(['other'])]]),
+    };
+    const rows = matchAmazonTransactions(
+      [transaction('charge'), transaction('other-charge')],
+      data,
+      notes,
+    );
+    expect(rows[0].status).toBe('needs-review');
+    expect(countUnmatchedAvailableAmazonOrders(data, notes, rows, 'USD')).toBe(
+      1,
+    );
+  });
   it('matches the entire PDF order on its order date and preserves unsegmented product text', () => {
     const sections = [
       { productIndex: 0, before: 'Water filter', after: 'replacement kit' },
