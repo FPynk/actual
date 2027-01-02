@@ -378,6 +378,12 @@ test.describe('Accounts', () => {
       .getByRole('button', { name: 'Confirm attachments' })
       .click();
     await expect(page.getByText('4 transactions updated.')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Order history PDFs' }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Undo', exact: true }),
+    ).toBeVisible();
     await page.screenshot({
       path: test.info().outputPath('fin135-success.png'),
     });

@@ -289,30 +289,34 @@ function AmazonReviewSession({
                       accountName,
                     })}
         </output>
-        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
-          {(['pdf', 'zip'] as const).map(option => (
-            <Button
-              key={option}
-              variant={format === option ? 'primary' : undefined}
-              onPress={() => {
-                if (format === option) return;
-                if (
-                  staged ||
-                  stage?.status === 'results' ||
-                  stage?.status === 'matching'
-                ) {
-                  setConfirmSwitch(true);
-                } else {
-                  setFormat(option);
-                }
-              }}
-            >
-              {option === 'pdf'
-                ? t('Order history PDFs')
-                : t('Amazon export ZIP')}
-            </Button>
-          ))}
-        </View>
+        {stage?.status !== 'success' && (
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
+            {(['pdf', 'zip'] as const).map(option => (
+              <Button
+                key={option}
+                variant={format === option ? 'primary' : undefined}
+                aria-pressed={format === option}
+                onPress={() => {
+                  if (format === option) return;
+                  if (
+                    staged ||
+                    stage?.status === 'results' ||
+                    stage?.status === 'matching'
+                  ) {
+                    setConfirmSwitch(true);
+                  } else {
+                    setApplyError('');
+                    setFormat(option);
+                  }
+                }}
+              >
+                {option === 'pdf'
+                  ? t('Order history PDFs')
+                  : t('Amazon export ZIP')}
+              </Button>
+            ))}
+          </View>
+        )}
         <div hidden={isReviewing}>
           {format === 'zip' ? (
             <AmazonExportUpload
@@ -533,6 +537,7 @@ function AmazonReviewSession({
                   variant="primary"
                   onPress={() => {
                     cancelMatching();
+                    setApplyError('');
                     setStaged(false);
                     setFormat(format === 'pdf' ? 'zip' : 'pdf');
                     setConfirmSwitch(false);

@@ -64,6 +64,9 @@ test('stages a synthetic PDF and reviews its page-break text without saving', as
     await expect(
       page.getByRole('heading', { name: 'Choose Amazon order history PDFs' }),
     ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Order history PDFs' }),
+    ).toHaveAttribute('aria-pressed', 'true');
     await pause();
     await page.getByLabel('Currency of these orders').selectOption('USD');
     await page
@@ -90,6 +93,9 @@ test('stages a synthetic PDF and reviews its page-break text without saving', as
     await expect(
       page.getByRole('button', { name: 'Choose Amazon ZIP' }),
     ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Amazon export ZIP' }),
+    ).toHaveAttribute('aria-pressed', 'true');
     const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
     await writer.add(
       'Your Amazon Orders/Order History.csv',
