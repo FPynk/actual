@@ -21,7 +21,6 @@ export type AmazonReviewSelection = {
 
 type AmazonMatchReviewProps = {
   rows: readonly AmazonReviewRow[];
-  actualAmountScale?: boolean;
   onSelectionChange?: (selection: AmazonReviewSelection) => void;
   onPreviewSelected?: (selection: AmazonReviewSelection) => void;
   onAttachSelected?: (
@@ -55,7 +54,6 @@ const controls: CSSProperties = {
 
 export function AmazonMatchReview({
   rows,
-  actualAmountScale = false,
   onSelectionChange,
   onAttachSelected,
   onPreviewSelected,
@@ -145,7 +143,6 @@ export function AmazonMatchReview({
         choices.has(row.id) ? { ...row, options: [choices.get(row.id)!] } : row,
         query,
         locale,
-        actualAmountScale,
       ),
   );
   const sortedRows = [...visibleRows].sort((left, right) => {
@@ -363,18 +360,12 @@ export function AmazonMatchReview({
                     </td>
                     <td style={cell}>
                       <FinancialText as="span">
-                        {formatAmount(
-                          row.amount,
-                          row.currency,
-                          locale,
-                          actualAmountScale,
-                        )}
+                        {formatAmount(row.amount, row.currency, locale)}
                       </FinancialText>
                     </td>
                     <td style={cell}>
                       <AmazonReviewItems
                         row={choice ? { ...row, options: [choice] } : row}
-                        actualAmountScale={actualAmountScale}
                         isExpanded={isExpanded}
                         isConflict={isConflict}
                         onToggle={() =>
@@ -449,7 +440,6 @@ export function AmazonMatchReview({
                       <td colSpan={6} style={{ ...cell, padding: '12px 24px' }}>
                         <AmazonReviewResolution
                           row={row}
-                          actualAmountScale={actualAmountScale}
                           selected={choice}
                           isReserved={option => isReserved(option, row.id)}
                           onChoose={option => choose(row, option)}
@@ -572,6 +562,8 @@ export function AmazonMatchReview({
                 new Intl.NumberFormat('en-US', {
                   style: 'currency',
                   currency: row.currency,
+                  minimumFractionDigits: getDecimalPlaces(row.currency),
+                  maximumFractionDigits: getDecimalPlaces(row.currency),
                 }).format(amount / 10 ** getDecimalPlaces(row.currency));
               const details =
                 option.kind === 'purchase'
@@ -627,13 +619,11 @@ export function AmazonMatchReview({
 
 function AmazonReviewItems({
   row,
-  actualAmountScale,
   isExpanded,
   isConflict,
   onToggle,
 }: {
   row: AmazonReviewRow;
-  actualAmountScale: boolean;
   isExpanded: boolean;
   isConflict: boolean;
   onToggle: () => void;
@@ -661,6 +651,9 @@ function AmazonReviewItems({
     ),
     'no-eligible-purchase': t('No exact purchase match within 3 days.'),
     'no-eligible-refund': t('No qualifying Amazon refund.'),
+    'unsupported-refund-currency': t(
+      'Refund matching is unavailable for this currency.',
+    ),
     'zero-amount': t('A zero-amount transaction cannot be matched.'),
   };
   const explanation = reason ? explanations[reason] : undefined;
@@ -724,7 +717,6 @@ function AmazonReviewItems({
                   option.amount,
                   row.currency,
                   i18n.resolvedLanguage,
-                  actualAmountScale,
                 )}
               </FinancialText>
             </div>
@@ -830,17 +822,10 @@ function toggleId(ids: ReadonlySet<string>, id: string) {
   return next;
 }
 
-function formatAmount(
-  amount: number,
-  currency: string,
-  locale?: string,
-  actualAmountScale = false,
-) {
+function formatAmount(amount: number, currency: string, locale?: string) {
   const decimalPlaces = getDecimalPlaces(currency);
   const displayedPlaces =
-    actualAmountScale && amount % 100 !== 0
-      ? Math.max(2, decimalPlaces)
-      : decimalPlaces;
+    amount % 100 !== 0 ? Math.max(2, decimalPlaces) : decimalPlaces;
   const options: Intl.NumberFormatOptions = {
     minimumFractionDigits: displayedPlaces,
     maximumFractionDigits: displayedPlaces,
@@ -849,27 +834,17 @@ function formatAmount(
     options.style = 'currency';
     options.currency = currency;
   }
-  return new Intl.NumberFormat(locale, options).format(
-    amount / (actualAmountScale ? 100 : 10 ** decimalPlaces),
-  );
+  return new Intl.NumberFormat(locale, options).format(amount / 100);
 }
 
-function matchesSearch(
-  row: AmazonReviewRow,
-  query: string,
-  locale?: string,
-  actualAmountScale = false,
-) {
+function matchesSearch(row: AmazonReviewRow, query: string, locale?: string) {
   if (!query) return true;
   return [
     row.payee,
     row.account,
     row.date,
-    formatAmount(row.amount, row.currency, locale, actualAmountScale),
-    (
-      row.amount /
-      (actualAmountScale ? 100 : 10 ** getDecimalPlaces(row.currency))
-    ).toString(),
+    formatAmount(row.amount, row.currency, locale),
+    (row.amount / 100).toString(),
     ...row.options.flatMap(option => [
       option.orderId,
       ...option.products,

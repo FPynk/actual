@@ -434,7 +434,6 @@ function AmazonReviewSession({
           (stage.rows.length ? (
             <AmazonMatchReview
               rows={stage.rows}
-              actualAmountScale={stage.source === 'pdf'}
               onPreviewSelected={
                 stage.source === 'pdf' ? setPdfPreview : undefined
               }

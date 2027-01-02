@@ -78,7 +78,6 @@ const rows: AmazonReviewRow[] = [
 test('shows PDF order text in source order and formats Actual amounts for yen', () => {
   render(
     <AmazonMatchReview
-      actualAmountScale
       rows={[
         {
           ...rows[0],
@@ -305,6 +304,26 @@ test('explains when a refund is already attached elsewhere', async () => {
   ).toBeInTheDocument();
 });
 
+test('explains when ZIP refund matching is unavailable for a currency', async () => {
+  const user = userEvent.setup();
+  render(
+    <AmazonMatchReview
+      rows={[
+        {
+          ...rows[3],
+          amount: 500000,
+          currency: 'JPY',
+          reason: 'unsupported-refund-currency',
+        },
+      ]}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  expect(
+    screen.getByText('Refund matching is unavailable for this currency.'),
+  ).toBeInTheDocument();
+});
+
 test('passes the entire selection only on an enabled attach press', async () => {
   const user = userEvent.setup();
   const onAttachSelected = vi.fn();
@@ -364,7 +383,7 @@ test('shows the full amount for a currency without fractional minor units', asyn
           date: '2026-11-30',
           payee: 'Amazon Japan',
           account: 'Visa',
-          amount: -1899,
+          amount: -189900,
           currency: 'JPY',
           status: 'matched',
           options: [charger],
@@ -523,12 +542,53 @@ test('shows the qualifying date used for a suggested purchase match', async () =
   expect(screen.getByText(/Matching date: 2026-12-02/)).toBeInTheDocument();
 });
 
+test('shows the qualifying shipment date when reviewing a conflict', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[2],
+    options: [{ ...charger, qualifyingDate: '2026-12-02', dateGapDays: 3 }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'Needs review 1' }));
+  await user.click(screen.getByRole('button', { name: 'Review options' }));
+  expect(screen.getByText(/Matching date: 2026-12-02/)).toBeInTheDocument();
+});
+
 test('shows imported ZIP item prices in expanded order details', async () => {
   const user = userEvent.setup();
   const row = { ...rows[0], options: [{ ...kitchen, lineTotals: ['53.11'] }] };
   render(<AmazonMatchReview rows={[row]} />);
   await user.click(screen.getByRole('button', { name: 'View order details' }));
   expect(screen.getByText(/53\.11 USD/)).toBeInTheDocument();
+});
+
+test('preserves fractional CLP line totals in the attachment selection', async () => {
+  const user = userEvent.setup();
+  const onAttachSelected = vi.fn();
+  const row = {
+    ...rows[0],
+    currency: 'CLP',
+    amount: -12349,
+    snapshot: {
+      id: 'kitchen',
+      account: 'a',
+      date: '2026-12-01',
+      amount: -12349,
+      payee: null,
+      payeeName: 'Amazon',
+      notes: null,
+    },
+    options: [
+      { ...kitchen, amount: 12349, currency: 'CLP', lineTotals: ['123.49'] },
+    ],
+  };
+  render(
+    <AmazonMatchReview rows={[row]} onAttachSelected={onAttachSelected} />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Attach selected (1)' }));
+  expect(
+    onAttachSelected.mock.calls[0][0].entries[0].details.items[0].lineTotal,
+  ).toContain('123.49');
 });
 
 test('shows imported ZIP item prices when searching orders manually', async () => {
@@ -553,7 +613,7 @@ test('shows fractional stored yen amounts accurately in PDF mismatch warnings', 
     currency: 'JPY',
     manualOptions: [{ ...kitchen, amount: 500000, currency: 'JPY' }],
   };
-  render(<AmazonMatchReview rows={[row]} actualAmountScale />);
+  render(<AmazonMatchReview rows={[row]} />);
   await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
   expect(screen.getByText(/4,999\.99/)).toBeInTheDocument();
   await user.click(
@@ -565,7 +625,7 @@ test('shows fractional stored yen amounts accurately in PDF mismatch warnings', 
   expect(dialog).toHaveTextContent(/Difference: .*0\.01/);
 });
 
-test('retains existing ZIP currency formatting in mismatch warnings', async () => {
+test('preserves Actual fractional amounts in ZIP currency mismatch warnings', async () => {
   const user = userEvent.setup();
   const row = {
     ...rows[3],
@@ -580,8 +640,8 @@ test('retains existing ZIP currency formatting in mismatch warnings', async () =
   );
   await user.click(screen.getByRole('button', { name: 'Select' }));
   const dialog = screen.getByRole('dialog');
-  expect(dialog).toHaveTextContent(/Bank charge: .*123/);
-  expect(dialog).not.toHaveTextContent('123.45');
+  expect(dialog).toHaveTextContent(/Bank charge: .*123\.45/);
+  expect(dialog).toHaveTextContent(/Difference: .*0\.45/);
 });
 
 test('requires an explicit replacement choice and does not reselect it with Select all', async () => {
@@ -685,6 +745,69 @@ test('requires confirmation when a replacement amount differs from the transacti
   await user.click(
     screen.getByRole('button', { name: 'Use this order anyway' }),
   );
+  expect(
+    screen.getByText('Replacement selected; nothing has been saved.'),
+  ).toBeInTheDocument();
+});
+
+test('requires mismatch confirmation when ZIP yen amounts use different units from Actual', async () => {
+  const user = userEvent.setup();
+  const option = { ...charger, amount: 500000, currency: 'JPY' };
+  const attached = {
+    ...rows[4],
+    currency: 'JPY',
+    amount: -5000,
+    options: [option],
+    attachment: {
+      status: 'different' as const,
+      current: 'Old details',
+      proposed: 'New details',
+      option,
+    },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Compare Amazon details' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  const dialog = screen.getByRole('dialog', { name: 'Amounts do not match' });
+  expect(dialog).toHaveTextContent('5,000');
+  expect(dialog).toHaveTextContent('50');
+});
+
+test('does not warn when a normalized ZIP yen purchase equals the bank charge', async () => {
+  const user = userEvent.setup();
+  const option = { ...charger, amount: 500000, currency: 'JPY' };
+  const attached = {
+    ...rows[4],
+    currency: 'JPY',
+    amount: -500000,
+    options: [option],
+    attachment: {
+      status: 'different' as const,
+      current: 'Old details',
+      proposed: 'New details',
+      option,
+    },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Compare Amazon details' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  expect(
+    screen.queryByRole('dialog', { name: 'Amounts do not match' }),
+  ).not.toBeInTheDocument();
   expect(
     screen.getByText('Replacement selected; nothing has been saved.'),
   ).toBeInTheDocument();

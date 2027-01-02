@@ -88,6 +88,7 @@ export type AmazonReviewRow = AmazonTransaction & {
     | 'unknown-refund-destination'
     | 'already-attached-refund'
     | 'unidentified-refund'
+    | 'unsupported-refund-currency'
     | 'no-eligible-purchase'
     | 'no-eligible-refund'
     | 'zero-amount';
@@ -161,7 +162,7 @@ function collectOrders(data: AmazonMatchingData) {
           : {}),
       });
     }
-    return orders;
+    return filterUsableOrders(orders);
   }
   for (const item of data.orderItems) {
     const currency = normalizeCurrency(item.currency);
@@ -180,14 +181,33 @@ function collectOrders(data: AmazonMatchingData) {
       };
       orders.set(key, order);
     }
-    order.amount += readMinorUnits(item.total, currency);
+    order.amount += readActualAmount(item.total, currency);
     if (!Number.isSafeInteger(order.amount)) order.amount = NaN;
     order.products.push(item.productName);
     order.lineTotals.push(item.total);
     order.orderDates.add(item.orderDate);
     order.shipDates.add(item.shipDate);
   }
-  return orders;
+  return filterUsableOrders(orders);
+}
+
+function filterUsableOrders<
+  T extends {
+    orderId: string;
+    products: string[];
+    unsegmentedProductText?: UnsegmentedProductText;
+  },
+>(orders: Map<string, T>) {
+  return new Map(
+    [...orders].filter(([, order]) => {
+      const text = amazonReviewProductText(order);
+      return (
+        /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(order.orderId) &&
+        text.length > 0 &&
+        text.every(item => item.trim().length > 0)
+      );
+    }),
+  );
 }
 
 function refundDestination(value: string | null) {
@@ -275,8 +295,9 @@ export function countUnmatchedAvailableAmazonOrders(
       ![...order.orderDates, ...order.shipDates].some(date =>
         Number.isFinite(calendarDay(date, dateFormatter)),
       )
-    )
+    ) {
       continue;
+    }
     available.add(order.orderId);
   }
   return available.size;
@@ -466,6 +487,7 @@ export function matchAmazonTransactions(
     }
   }
 
+  const unsupportedRefundCurrencies = new Set<string>();
   const refunds = new Map<
     string,
     {
@@ -487,6 +509,10 @@ export function matchAmazonTransactions(
       !Number.isFinite(day) ||
       !(amount > 0)
     ) {
+      continue;
+    }
+    if (getDecimalPlaces(currency) !== 2) {
+      unsupportedRefundCurrencies.add(currency);
       continue;
     }
     const refundDate = refund.date.slice(0, 10);
@@ -706,7 +732,9 @@ export function matchAmazonTransactions(
               ? 'no-eligible-purchase'
               : amount > 0
                 ? (unavailableRefundTransactions.get(id) ??
-                  'no-eligible-refund')
+                  (unsupportedRefundCurrencies.has(normalizeCurrency(currency))
+                    ? 'unsupported-refund-currency'
+                    : 'no-eligible-refund'))
                 : 'zero-amount',
         };
       }
@@ -732,9 +760,13 @@ export function matchAmazonTransactions(
 }
 
 function formatMinorAmount(amount: number, currency: string) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(
-    amount / 10 ** getDecimalPlaces(currency),
-  );
+  const decimalPlaces = getDecimalPlaces(currency);
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: decimalPlaces,
+    maximumFractionDigits: decimalPlaces,
+  }).format(amount / 10 ** getDecimalPlaces(currency));
 }
 
 function formatNoteAmount(amount: string, currency: string) {

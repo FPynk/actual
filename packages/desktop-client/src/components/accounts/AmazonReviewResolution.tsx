@@ -11,13 +11,11 @@ import { amazonReviewProductText } from './amazon-review-product-text';
 
 export function AmazonReviewResolution({
   row,
-  actualAmountScale = false,
   selected,
   isReserved,
   onChoose,
 }: {
   row: AmazonReviewRow;
-  actualAmountScale?: boolean;
   selected?: AmazonReviewOption;
   isReserved: (option: AmazonReviewOption) => boolean;
   onChoose: (option?: AmazonReviewOption) => void;
@@ -29,17 +27,13 @@ export function AmazonReviewResolution({
   const format = (amount: number) => {
     const decimalPlaces = getDecimalPlaces(row.currency);
     const displayedPlaces =
-      actualAmountScale && amount % 100 !== 0
-        ? Math.max(2, decimalPlaces)
-        : decimalPlaces;
+      amount % 100 !== 0 ? Math.max(2, decimalPlaces) : decimalPlaces;
     return new Intl.NumberFormat(i18n.resolvedLanguage, {
       style: 'currency',
       currency: row.currency,
-      ...(actualAmountScale && {
-        minimumFractionDigits: displayedPlaces,
-        maximumFractionDigits: displayedPlaces,
-      }),
-    }).format(amount / (actualAmountScale ? 100 : 10 ** decimalPlaces));
+      minimumFractionDigits: displayedPlaces,
+      maximumFractionDigits: displayedPlaces,
+    }).format(amount / 100);
   };
 
   const attached = row.attachment;
@@ -267,6 +261,13 @@ export function AmazonReviewResolution({
                   ? ` · ${t('{{count}} days from order date', { count: distance })}`
                   : ''}
               </div>
+              {option.qualifyingDate && (
+                <div>
+                  {t('Matching date: {{date}}', {
+                    date: option.qualifyingDate,
+                  })}
+                </div>
+              )}
               {option.kind === 'refund' && option.products.length > 0 && (
                 <strong>
                   <Trans>Original order items</Trans>

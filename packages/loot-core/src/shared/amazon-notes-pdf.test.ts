@@ -6,7 +6,7 @@ import {
   formatAmazonPdfNoteBlock,
   planAmazonPdfNotePreview,
 } from './amazon-notes';
-import { currencies } from './currencies';
+import { currencies, getDecimalPlaces } from './currencies';
 
 const details = {
   orderId: '123-1234567-1234567',
@@ -16,6 +16,14 @@ const block =
   '[Amazon Order: 123-1234567-1234567]\nSource: Order history PDF\nProduct text:\n  > First half\n  > continued text\n  > Separate item\n[/Amazon]';
 
 describe('PDF Notes preview', () => {
+  it('allows refreshing and upgrading a PDF containing a normal parenthesized product name', () => {
+    const before = { ...details, productText: ['Water Filter (2-pack)'] };
+    const existing = formatAmazonPdfNoteBlock(before)!;
+    expect(planAmazonPdfNotePreview(existing, details).status).toBe('replace');
+    expect(canReplaceAmazonPurchaseWithZip(existing, details.orderId)).toBe(
+      true,
+    );
+  });
   it('does not treat a numbered annotation as a priced ZIP item', () => {
     const unknown = `[Amazon Order: ${details.orderId}]\n- User annotation (1)\n[/Amazon]`;
     expect(canReplaceAmazonPurchaseWithZip(unknown, details.orderId)).toBe(
@@ -33,6 +41,27 @@ describe('PDF Notes preview', () => {
       expect(
         canReplaceAmazonPurchaseWithZip(notes, details.orderId),
         code,
+      ).toBe(true);
+      const places = getDecimalPlaces(code);
+      const exactAmount = new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: code,
+        minimumFractionDigits: places,
+        maximumFractionDigits: places,
+      }).format(1234.56);
+      const exactNotes = `[Amazon Order: ${details.orderId}]\n- Synthetic (${exactAmount})\n[/Amazon]`;
+      expect(
+        canReplaceAmazonPurchaseWithZip(exactNotes, details.orderId),
+        `${code} exact`,
+      ).toBe(true);
+      const negativeAmount = new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: code,
+      }).format(-1234.56);
+      const negativeNotes = `[Amazon Order: ${details.orderId}]\n- Synthetic (${negativeAmount})\n[/Amazon]`;
+      expect(
+        canReplaceAmazonPurchaseWithZip(negativeNotes, details.orderId),
+        `${code} negative`,
       ).toBe(true);
     }
     for (const text of [

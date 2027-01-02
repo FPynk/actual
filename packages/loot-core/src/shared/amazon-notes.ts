@@ -336,7 +336,7 @@ function isUnambiguouslyPdfOnlyPurchase(block: AmazonNoteBlock): boolean {
       line =>
         line.startsWith('  > ') &&
         line.slice(4).trim().length > 0 &&
-        !/\([^\r\n]*\)/.test(line) &&
+        !/\(\s*[+-]?\d[\d,]*(?:\.\d+)?\s*\)/.test(line) &&
         !/\p{Sc}|\b\d+[.,]\d+\b/u.test(line) &&
         !currencies.some(
           ({ code, symbol }) =>
@@ -382,8 +382,9 @@ function isGeneratedPricedPurchase(block: AmazonNoteBlock): boolean {
     if (
       numericParts?.length !== 1 ||
       !/^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(numericParts[0])
-    )
+    ) {
       return false;
+    }
     const sign = amountText.startsWith('-') ? -1 : 1;
     const numeric =
       Number(numericParts[0].replaceAll(',', '')) *
@@ -391,13 +392,27 @@ function isGeneratedPricedPurchase(block: AmazonNoteBlock): boolean {
     if (!Number.isFinite(numeric)) return false;
     purchasePriceFormatters ??= currencies
       .filter(({ code }) => Boolean(code))
-      .map(({ code }) => ({
-        code,
-        formatter: new Intl.NumberFormat('en-US', {
-          style: 'currency',
-          currency: code,
-        }),
-      }));
+      .flatMap(({ code }) => {
+        const places = getDecimalPlaces(code);
+        return [
+          {
+            code,
+            formatter: new Intl.NumberFormat('en-US', {
+              style: 'currency',
+              currency: code,
+            }),
+          },
+          {
+            code,
+            formatter: new Intl.NumberFormat('en-US', {
+              style: 'currency',
+              currency: code,
+              minimumFractionDigits: places,
+              maximumFractionDigits: places,
+            }),
+          },
+        ];
+      });
     return purchasePriceFormatters.some(({ code, formatter }) => {
       const parts = formatter.formatToParts(numeric);
       const formatted = parts
