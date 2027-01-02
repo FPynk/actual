@@ -324,6 +324,22 @@ export function formatAmazonPdfNoteBlock(
   ].join('\n');
 }
 
+const currencyAmountPatterns = new Map<string, RegExp>();
+
+function hasCurrencyAmount(line: string, token: string) {
+  if (!token) return false;
+  let pattern = currencyAmountPatterns.get(token);
+  if (!pattern) {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    pattern = new RegExp(
+      `(?:^|[^\\p{L}\\p{N}])${escaped}\\s*[+-]?\\d|\\d[\\d,.]*\\s*${escaped}(?:$|[^\\p{L}\\p{N}])`,
+      'u',
+    );
+    currencyAmountPatterns.set(token, pattern);
+  }
+  return pattern.test(line);
+}
+
 function isUnambiguouslyPdfOnlyPurchase(block: AmazonNoteBlock): boolean {
   const lines = block.text.split(/\r\n?|\n/);
   const content = lines.slice(3, -1);
@@ -332,20 +348,15 @@ function isUnambiguouslyPdfOnlyPurchase(block: AmazonNoteBlock): boolean {
     lines[1] === 'Source: Order history PDF' &&
     lines[2] === 'Product text:' &&
     content.length > 0 &&
+    content.some(line => line.startsWith('  > ') && line.slice(4).trim()) &&
     content.every(
       line =>
         line.startsWith('  > ') &&
-        line.slice(4).trim().length > 0 &&
         !/\(\s*[+-]?\d[\d,]*(?:\.\d+)?\s*\)/.test(line) &&
-        !/\p{Sc}|\b\d+[.,]\d+\b/u.test(line) &&
+        !/\b\d+[.,]\d{2,}\b/u.test(line) &&
         !currencies.some(
           ({ code, symbol }) =>
-            (code &&
-              line
-                .toUpperCase()
-                .split(/[^A-Z]+/)
-                .includes(code)) ||
-            (symbol && /\d/.test(line) && line.includes(symbol)),
+            hasCurrencyAmount(line, code) || hasCurrencyAmount(line, symbol),
         ),
     )
   );
@@ -363,11 +374,7 @@ function isGeneratedPricedPurchase(block: AmazonNoteBlock): boolean {
   for (const line of lines) {
     if (line.startsWith('- ') && line.slice(2).trim()) {
       items.push(line.slice(2));
-    } else if (
-      line.startsWith('  > ') &&
-      line.slice(4).trim() &&
-      items.length
-    ) {
+    } else if (line.startsWith('  > ') && items.length) {
       items[items.length - 1] += `\n${line.slice(4)}`;
     } else {
       return false;

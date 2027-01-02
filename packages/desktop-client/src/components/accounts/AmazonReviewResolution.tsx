@@ -202,7 +202,9 @@ export function AmazonReviewResolution({
     ].some(value =>
       value
         .toLocaleLowerCase(i18n.resolvedLanguage)
-        .includes(query.trim().toLocaleLowerCase(i18n.resolvedLanguage)),
+        .includes(
+          manual ? query.trim().toLocaleLowerCase(i18n.resolvedLanguage) : '',
+        ),
     ),
   );
   return (

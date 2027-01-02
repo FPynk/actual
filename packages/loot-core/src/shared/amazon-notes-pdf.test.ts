@@ -16,6 +16,39 @@ const block =
   '[Amazon Order: 123-1234567-1234567]\nSource: Order history PDF\nProduct text:\n  > First half\n  > continued text\n  > Separate item\n[/Amazon]';
 
 describe('PDF Notes preview', () => {
+  it('recognizes generated priced ZIP items with blank lines in the name', () => {
+    const zip = formatAmazonNoteBlock({
+      kind: 'purchase',
+      orderId: details.orderId,
+      items: [
+        { productName: 'First line\n\nSecond line', lineTotal: '$12.50' },
+      ],
+    });
+    expect(canReplaceAmazonPurchaseWithZip(zip, details.orderId)).toBe(true);
+  });
+  it('recognizes generated PDF text with interior blank lines', () => {
+    const before = { ...details, productText: ['First line\n\nSecond line'] };
+    const existing = formatAmazonPdfNoteBlock(before)!;
+    expect(planAmazonPdfNotePreview(existing, details).status).toBe('replace');
+    expect(canReplaceAmazonPurchaseWithZip(existing, details.orderId)).toBe(
+      true,
+    );
+  });
+  it.each([
+    '3.5mm Audio Cable',
+    'USB 3.0 Hub',
+    'Try New Tool 12',
+    'Lego 12-pack',
+    'screw 12 count',
+    'Top Shelf Organizer',
+  ])('allows a normal product name: %s', product => {
+    const before = { ...details, productText: [product] };
+    const existing = formatAmazonPdfNoteBlock(before)!;
+    expect(planAmazonPdfNotePreview(existing, details).status).toBe('replace');
+    expect(canReplaceAmazonPurchaseWithZip(existing, details.orderId)).toBe(
+      true,
+    );
+  });
   it('allows refreshing and upgrading a PDF containing a normal parenthesized product name', () => {
     const before = { ...details, productText: ['Water Filter (2-pack)'] };
     const existing = formatAmazonPdfNoteBlock(before)!;
@@ -199,7 +232,10 @@ describe('PDF Notes preview', () => {
     ).toBe(false);
     expect(
       canReplaceAmazonPurchaseWithZip(
-        block.replace('  > First half', '  > '),
+        block.replace(
+          '  > First half\n  > continued text\n  > Separate item',
+          '  > ',
+        ),
         details.orderId,
       ),
     ).toBe(false);

@@ -527,6 +527,13 @@ test('allows a conflicted purchase to search beyond suggested orders', async () 
     screen.getByRole('searchbox', { name: 'Search imported Amazon orders' }),
     'alternate-order',
   );
+  await user.click(
+    screen.getByRole('button', { name: 'Show suggested options' }),
+  );
+  expect(screen.getByText('Order order-charger')).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Search all Amazon orders' }),
+  );
   await user.click(screen.getByRole('button', { name: 'Select' }));
   expect(screen.getByText('Selected: alternate-order')).toBeInTheDocument();
 });
