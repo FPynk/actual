@@ -6,6 +6,7 @@ import {
   matchAmazonTransactions,
   summarizeAmazonExport,
 } from './amazon-matcher';
+import { reconcileAmazonPdfOrders } from './amazon-pdf-batch';
 
 const emptyNotes = {
   purchaseOwners: new Map(),
@@ -62,6 +63,343 @@ function amazonExport(
 }
 
 describe('matchAmazonTransactions', () => {
+  it('matches the entire PDF order on its order date and preserves unsegmented product text', () => {
+    const sections = [
+      { productIndex: 0, before: 'Water filter', after: 'replacement kit' },
+      {
+        beforeProductIndex: 0,
+        productIndex: 1,
+        before: 'Extra',
+        after: 'text',
+      },
+    ];
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [
+          {
+            status: 'valid',
+            orderId: '111-1234567-1234567',
+            date: '2026-11-29',
+            total: '53.11',
+            products: ['Foil'],
+            unsegmentedProductText: sections,
+          },
+        ],
+        'USD',
+      ),
+    };
+    const rows = matchAmazonTransactions(
+      [
+        transaction('exact', { date: '2026-12-02' }),
+        transaction('outside', { date: '2026-12-03' }),
+        transaction('split', { amount: -2225 }),
+        transaction('credit', { amount: 5311 }),
+      ],
+      data,
+      emptyNotes,
+    );
+    expect(rows[0]).toMatchObject({
+      status: 'matched',
+      options: [
+        {
+          amount: 5311,
+          qualifyingDate: '2026-11-29',
+          dateGapDays: 3,
+          products: ['Foil'],
+          unsegmentedProductText: sections,
+        },
+      ],
+    });
+    expect(rows.slice(1).map(row => row.status)).toEqual([
+      'unmatched',
+      'unmatched',
+    ]);
+    expect(rows.map(row => row.id)).not.toContain('credit');
+    expect(rows[1].manualOptions?.[0]).toMatchObject({
+      unsegmentedProductText: sections,
+      matchDates: ['2026-11-29'],
+    });
+  });
+
+  it('shares manual candidates across unmatched dates instead of cloning every order', () => {
+    const orders = Array.from({ length: 1000 }, (_, index) =>
+      item({ orderId: `order-${index}`, total: '100.00' }),
+    );
+    const charges = Array.from({ length: 500 }, (_, index) =>
+      transaction(`charge-${index}`, {
+        date: new Date(Date.UTC(2025, 0, index + 1)).toISOString().slice(0, 10),
+        amount: -1,
+      }),
+    );
+    const rows = matchAmazonTransactions(
+      charges,
+      amazonExport(orders),
+      emptyNotes,
+    );
+    expect(rows.every(row => row.status === 'unmatched')).toBe(true);
+    expect(rows[0].manualOptions).toHaveLength(1000);
+    expect(rows.every(row => row.manualOptions === rows[0].manualOptions)).toBe(
+      true,
+    );
+  });
+
+  it('preserves the nearest ZIP shipment date and distance as match evidence', () => {
+    const [row] = matchAmazonTransactions(
+      [transaction('charge', { date: '2026-12-03' })],
+      amazonExport([item()]),
+      emptyNotes,
+    );
+    expect(row.options[0]).toMatchObject({
+      qualifyingDate: '2026-12-01',
+      dateGapDays: 2,
+    });
+  });
+
+  it('refuses unrecognized currency codes and mismatched amount precision', () => {
+    const rows = matchAmazonTransactions(
+      [
+        transaction('unsupported', { currency: 'ZZZ' }),
+        transaction('precision'),
+      ],
+      amazonExport([
+        item({ currency: 'ZZZ' }),
+        item({ orderId: 'invalid-precision', total: '53.111' }),
+      ]),
+      emptyNotes,
+    );
+    expect(rows.map(row => row.status)).toEqual(['unmatched', 'unmatched']);
+    expect(rows.every(row => row.manualOptions?.length === 0)).toBe(true);
+  });
+
+  it('leaves tied PDF transactions for review and does not group split charges', () => {
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [
+          {
+            status: 'valid',
+            orderId: '111-1234567-1234567',
+            date: '2026-12-01',
+            total: '53.11',
+            products: ['Foil'],
+          },
+        ],
+        'USD',
+      ),
+    };
+    const rows = matchAmazonTransactions(
+      [
+        transaction('before', { date: '2026-11-30' }),
+        transaction('after', { date: '2026-12-02' }),
+        transaction('split', { amount: -2225 }),
+      ],
+      data,
+      emptyNotes,
+    );
+    expect(rows.map(row => row.status)).toEqual([
+      'needs-review',
+      'needs-review',
+      'unmatched',
+    ]);
+    expect(rows[0].reason).toBe('purchase-date-tie');
+  });
+
+  it('enforces the PDF date window on either side of the order date', () => {
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [
+          {
+            status: 'valid',
+            orderId: '111-1234567-1234567',
+            date: '2026-12-01',
+            total: '53.11',
+            products: ['Foil'],
+          },
+        ],
+        'USD',
+      ),
+    };
+    for (const [date, expected] of [
+      ['2026-11-27', 'unmatched'],
+      ['2026-11-28', 'matched'],
+      ['2026-12-04', 'matched'],
+      ['2026-12-05', 'unmatched'],
+    ] as const) {
+      expect(
+        matchAmazonTransactions(
+          [transaction(date, { date })],
+          data,
+          emptyNotes,
+        )[0].status,
+      ).toBe(expected);
+    }
+  });
+
+  it('does not auto-select competing PDF orders for the same charge', () => {
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [
+          {
+            status: 'valid',
+            orderId: '111-1234567-1234567',
+            date: '2026-12-01',
+            total: '53.11',
+            products: ['Item A'],
+          },
+          {
+            status: 'valid',
+            orderId: '111-1234567-7654321',
+            date: '2026-11-30',
+            total: '53.11',
+            products: ['Item B'],
+          },
+        ],
+        'USD',
+      ),
+    };
+    const [row] = matchAmazonTransactions(
+      [transaction('charge')],
+      data,
+      emptyNotes,
+    );
+    expect(row).toMatchObject({
+      status: 'needs-review',
+      reason: 'purchase-conflict',
+    });
+    expect(row.options).toHaveLength(2);
+    expect(row.manualOptions?.map(option => option.orderId)).toEqual([
+      '111-1234567-1234567',
+      '111-1234567-7654321',
+    ]);
+  });
+
+  it('exposes the shared manual pool for a matched debit as well as an unmatched debit', () => {
+    const data = amazonExport([
+      item(),
+      item({ orderId: 'order-2', total: '70.00' }),
+    ]);
+    const rows = matchAmazonTransactions(
+      [transaction('matched'), transaction('unmatched', { amount: -1 })],
+      data,
+      emptyNotes,
+    );
+    expect(rows.map(row => row.status)).toEqual(['matched', 'unmatched']);
+    expect(rows[0].manualOptions).toBe(rows[1].manualOptions);
+    expect(rows[0].manualOptions).toHaveLength(2);
+  });
+
+  it('does not reuse a PDF order owned outside the scope or a conflicting PDF observation', () => {
+    const observation = {
+      status: 'valid' as const,
+      orderId: '111-1234567-1234567',
+      date: '2026-11-29',
+      total: '53.11',
+      products: ['Foil'],
+    };
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders([observation], 'USD'),
+    };
+    const owners = {
+      ...emptyNotes,
+      purchaseOwners: new Map([[observation.orderId, new Set(['elsewhere'])]]),
+    };
+    expect(
+      matchAmazonTransactions([transaction('here')], data, owners)[0],
+    ).toMatchObject({ status: 'unmatched', manualOptions: [] });
+    const conflicting = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [observation, { ...observation, total: '45.00' }],
+        'USD',
+      ),
+    };
+    expect(
+      matchAmazonTransactions([transaction('here')], conflicting, emptyNotes)[0]
+        .status,
+    ).toBe('unmatched');
+  });
+
+  it.each([
+    'punctuation',
+    'missing-colon',
+    'hash-prefix',
+    'wrapped',
+    'wrapped-missing-bracket',
+    'wrapped-with-trailing-text',
+    'wrapped-bad-bracket-with-prose',
+  ])(
+    'does not reuse an order found in a malformed Notes marker on another account: %s',
+    marker => {
+      const orderId = '111-1234567-1234567';
+      const data = {
+        source: 'pdf' as const,
+        ...reconcileAmazonPdfOrders(
+          [
+            {
+              status: 'valid',
+              orderId,
+              date: '2026-11-29',
+              total: '53.11',
+              products: ['Foil'],
+            },
+          ],
+          'USD',
+        ),
+      };
+      const notes = buildAmazonNotesIndex([
+        {
+          id: 'other-account',
+          notes:
+            marker === 'punctuation'
+              ? `[Amazon Order: ${orderId})`
+              : marker === 'missing-colon'
+                ? `[Amazon Order ${orderId}]`
+                : marker.startsWith('wrapped')
+                  ? `[Amazon Order:\n${orderId}${marker === 'wrapped-missing-bracket' ? '' : marker === 'wrapped-bad-bracket-with-prose' ? ')' : ']'}${marker === 'wrapped-with-trailing-text' || marker === 'wrapped-bad-bracket-with-prose' ? ' See also 111-0000000-0000002' : ''}\n- Synthetic item\n[/Amazon]`
+                  : `[Amazon Order: #${orderId}]`,
+        },
+      ]);
+      const [row] = matchAmazonTransactions(
+        [transaction('charge')],
+        data,
+        notes,
+      );
+      expect(row).toMatchObject({ status: 'unmatched', manualOptions: [] });
+    },
+  );
+
+  it('does not block an order only mentioned in text after another marker', () => {
+    const orderId = '111-1234567-1234567';
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [
+          {
+            status: 'valid',
+            orderId,
+            date: '2026-11-29',
+            total: '53.11',
+            products: ['Foil'],
+          },
+        ],
+        'USD',
+      ),
+    };
+    const notes = buildAmazonNotesIndex([
+      {
+        id: 'other',
+        notes: `[Amazon Order: 111-7654321-7654321] See also ${orderId}\n[/Amazon]`,
+      },
+    ]);
+    expect(
+      matchAmazonTransactions([transaction('charge')], data, notes)[0].status,
+    ).toBe('matched');
+  });
+
   it('qualifies only the documented, trimmed, case-insensitive displayed payees', () => {
     const payees = [
       ' Amazon ',

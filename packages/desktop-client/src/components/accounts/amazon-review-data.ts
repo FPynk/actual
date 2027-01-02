@@ -2,8 +2,8 @@ import { q, Query } from '@actual-app/core/shared/query';
 
 import { aqlQuery } from '#queries/aqlQuery';
 
-import type { AmazonExport } from './amazon-export';
 import { matchAmazonTransactions } from './amazon-matcher';
+import type { AmazonMatchingData } from './amazon-matcher';
 import { buildAmazonNotesIndex } from './amazon-notes';
 
 type RegisterRow = {
@@ -54,7 +54,7 @@ export async function findAmazonRegisterMatches({
 }: {
   scope: Query;
   selectedIds: readonly string[];
-  data: AmazonExport;
+  data: AmazonMatchingData;
   currency: string;
   signal: AbortSignal;
 }) {

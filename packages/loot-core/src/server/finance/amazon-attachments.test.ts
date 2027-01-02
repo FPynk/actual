@@ -420,6 +420,60 @@ test('rejects an order attached in another account and a changed payee name', as
   expect((await db.getTransaction('one')).notes).toBe('personal');
 });
 
+test.each([
+  ']',
+  '',
+  ')',
+  '] See also 112-0000000-0000002',
+  ') See also 112-0000000-0000002',
+])(
+  'rejects an order whose malformed wrapped marker belongs to another account: %s',
+  async suffix => {
+    const orderId = '112-0000000-0000001';
+    const notes = `[Amazon Order:\n${orderId}${suffix}\n- Synthetic item\n[/Amazon]`;
+    await db.insertAccount({ id: 'other-wrapped', name: 'Other' });
+    await db.insertTransaction({
+      id: 'wrapped-owner',
+      account: 'other-wrapped',
+      date: '2026-12-01',
+      amount: -500,
+      payee: 'amazon',
+      notes,
+    });
+    expect(
+      await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        token,
+        selections: [selection('one', orderId)],
+      }),
+    ).toEqual({ status: 'conflict' });
+    expect((await db.getTransaction('one')).notes).toBe('personal');
+    expect((await db.getTransaction('wrapped-owner')).notes).toBe(notes);
+  },
+);
+
+test.each([']', ''])(
+  'does not treat a separate order mentioned after a marker as its owner: %s',
+  async closing => {
+    const notes = `[Amazon Order: 112-0000000-0000002${closing} See also 112-0000000-0000001\n[/Amazon]`;
+    await db.insertAccount({ id: 'other-mentioned', name: 'Other' });
+    await db.insertTransaction({
+      id: 'mentioned-owner',
+      account: 'other-mentioned',
+      date: '2026-12-01',
+      amount: -500,
+      payee: 'amazon',
+      notes,
+    });
+    expect(
+      await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        token,
+        selections: [selection('one', '112-0000000-0000001')],
+      }),
+    ).toEqual({ status: 'applied', count: 1 });
+    expect((await db.getTransaction('mentioned-owner')).notes).toBe(notes);
+  },
+);
+
 test('rejects duplicate refund identity in one batch', async () => {
   await runMutator(async () => {
     await db.updateTransaction({ id: 'one', amount: 500 });

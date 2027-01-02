@@ -145,16 +145,38 @@ function scanAmazonNoteMarkers(notes: string) {
   for (const match of notes.matchAll(/[^\r\n]+/g)) {
     const line = match[0];
     const trimmed = line.trim();
-    if (/^\[Amazon[ \t]+(?:Order|Refund)(?=$|[\]: \t])/i.test(trimmed)) {
+    const openerKind = /^\[Amazon[ \t]+(Order|Refund)(?=$|[^A-Za-z0-9_-])/i
+      .exec(trimmed)?.[1]
+      ?.toLowerCase();
+    if (openerKind) {
       openers.push({ line, start: match.index });
-      const orderId = trimmed.match(
-        /^\[Amazon[ \t]+Order[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[\] \t])/i,
-      )?.[1];
-      if (orderId) purchaseOrderIds.add(orderId);
-      const refundOrderId = trimmed.match(
-        /^\[Amazon[ \t]+Refund[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9_-]*)(?=$|[\] \t])/i,
-      )?.[1];
-      if (refundOrderId) refundOrderIds.add(refundOrderId);
+      const prefix =
+        /^\[Amazon[ \t]+(?:Order|Refund)[ \t]*:?[ \t]*#?[ \t]*/i.exec(
+          trimmed,
+        )?.[0] ?? '';
+      const sameLine = trimmed.slice(prefix.length);
+      const continuation =
+        notes
+          .slice(match.index + line.length)
+          .match(/^(?:\r\n|\r|\n)([^\r\n]*)/)?.[1] ?? '';
+      const wrapped = !sameLine;
+      const candidate = wrapped ? continuation.trimStart() : sameLine;
+      const token = /^[A-Za-z0-9][A-Za-z0-9_-]*/.exec(candidate)?.[0];
+      const canonical = token && /^\d{3}-\d{7}-\d{7}$/.test(token);
+      const establishedCustomId =
+        !wrapped &&
+        /^\[Amazon[ \t]+(?:Order|Refund)[ \t]*:[ \t]*[A-Za-z0-9]/i.test(
+          trimmed,
+        );
+      const competingWrappedId =
+        wrapped &&
+        token &&
+        /^[ \t]+\d{3}-\d{7}-\d{7}(?=$|[^A-Za-z0-9_-])/.test(
+          candidate.slice(token.length),
+        );
+      if (token && (canonical || establishedCustomId) && !competingWrappedId) {
+        (openerKind === 'order' ? purchaseOrderIds : refundOrderIds).add(token);
+      }
     } else if (/^\[\/Amazon(?=$|[\] \t])/i.test(trimmed)) {
       closers.push({ line, start: match.index });
     }

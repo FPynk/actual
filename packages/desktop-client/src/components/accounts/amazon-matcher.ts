@@ -1,4 +1,7 @@
-import { getDecimalPlaces } from '@actual-app/core/shared/currencies';
+import {
+  currencies,
+  getDecimalPlaces,
+} from '@actual-app/core/shared/currencies';
 
 import type { AmazonExport } from './amazon-export';
 import {
@@ -7,6 +10,20 @@ import {
   planAmazonNoteUpdate,
 } from './amazon-notes';
 import type { AmazonAttachmentSnapshot } from './amazon-notes';
+import type { reconcileAmazonPdfOrders } from './amazon-pdf-batch';
+
+export type AmazonMatchingData =
+  | AmazonExport
+  | {
+      source: 'pdf';
+      orders: ReturnType<typeof reconcileAmazonPdfOrders>['orders'];
+    };
+
+type UnsegmentedProductText = NonNullable<
+  ReturnType<
+    typeof reconcileAmazonPdfOrders
+  >['orders'][number]['unsegmentedProductText']
+>;
 
 type AmazonTransaction = {
   id: string;
@@ -35,6 +52,10 @@ export type AmazonReviewOption = {
   kind: 'purchase' | 'refund';
   currency?: string;
   lineTotals?: readonly string[];
+  unsegmentedProductText?: UnsegmentedProductText;
+  matchDates?: readonly string[];
+  qualifyingDate?: string;
+  dateGapDays?: number;
   unknownDestination?: boolean;
 };
 
@@ -72,6 +93,7 @@ function normalizeCurrency(currency: string) {
 }
 
 function readMinorUnits(value: string, currency: string) {
+  if (!currencies.some(item => item.code === currency)) return NaN;
   const decimalPlaces = getDecimalPlaces(currency);
   const parts = /^(-?\d+)(?:\.(\d+))?$/.exec(value);
   if (!parts) return NaN;
@@ -81,7 +103,18 @@ function readMinorUnits(value: string, currency: string) {
   return Number.isSafeInteger(amount) ? amount : NaN;
 }
 
-function collectOrders(data: AmazonExport) {
+function readActualAmount(value: string, currency: string) {
+  const minorUnits = readMinorUnits(value, currency);
+  if (!Number.isSafeInteger(minorUnits)) return NaN;
+  const scaleDifference = 2 - getDecimalPlaces(currency);
+  const amount =
+    scaleDifference >= 0
+      ? minorUnits * 10 ** scaleDifference
+      : minorUnits / 10 ** -scaleDifference;
+  return Number.isSafeInteger(amount) ? amount : NaN;
+}
+
+function collectOrders(data: AmazonMatchingData) {
   const orders = new Map<
     string,
     {
@@ -92,8 +125,33 @@ function collectOrders(data: AmazonExport) {
       amount: number;
       orderDates: Set<string>;
       shipDates: Set<string>;
+      unsegmentedProductText?: UnsegmentedProductText;
     }
   >();
+  if ('source' in data) {
+    for (const order of data.orders) {
+      const currency = normalizeCurrency(order.currency);
+      const key = JSON.stringify([order.orderId, currency]);
+      const existing = orders.get(key);
+      if (existing) {
+        existing.amount = NaN;
+        continue;
+      }
+      orders.set(key, {
+        orderId: order.orderId,
+        currency,
+        amount: readActualAmount(order.total ?? '', currency),
+        products: [...order.products],
+        lineTotals: [],
+        orderDates: new Set(order.date ? [order.date] : []),
+        shipDates: new Set(),
+        ...(order.unsegmentedProductText
+          ? { unsegmentedProductText: order.unsegmentedProductText }
+          : {}),
+      });
+    }
+    return orders;
+  }
   for (const item of data.orderItems) {
     const currency = normalizeCurrency(item.currency);
     if (!item.orderId || !currency) continue;
@@ -174,7 +232,7 @@ function calendarDay(value: string, dateFormatter: Intl.DateTimeFormat) {
 
 export function matchAmazonTransactions(
   transactions: readonly AmazonTransaction[],
-  data: AmazonExport,
+  data: AmazonMatchingData,
   notesIndex: AmazonNotesLookup,
   timeZone = 'UTC',
 ): AmazonReviewRow[] {
@@ -186,8 +244,10 @@ export function matchAmazonTransactions(
   });
   const toDay = (date: string) => calendarDay(date, dateFormatter);
   const transactionsByDay = new Map<string, string[]>();
-  const amazonTransactions = transactions.filter(transaction =>
-    amazonPayee.test(transaction.payee.trim()),
+  const amazonTransactions = transactions.filter(
+    transaction =>
+      amazonPayee.test(transaction.payee.trim()) &&
+      !('source' in data && transaction.amount > 0),
   );
   const transactionKey = (currency: string, amount: number, day: number) =>
     JSON.stringify([currency, amount, day]);
@@ -204,7 +264,7 @@ export function matchAmazonTransactions(
 
   let candidateComparisons = 0;
   function findCandidates(currency: string, amount: number, dates: number[]) {
-    const distances = new Map<string, number>();
+    const distances = new Map<string, { distance: number; day: number }>();
     for (const date of dates) {
       for (let delta = -matchWindow; delta <= matchWindow; delta++) {
         for (const id of transactionsByDay.get(
@@ -214,8 +274,8 @@ export function matchAmazonTransactions(
             throw new RangeError('Too many Amazon match candidates');
           }
           const distance = Math.abs(delta);
-          if (distance < (distances.get(id) ?? Infinity)) {
-            distances.set(id, distance);
+          if (distance < (distances.get(id)?.distance ?? Infinity)) {
+            distances.set(id, { distance, day: date });
           }
         }
       }
@@ -255,6 +315,10 @@ export function matchAmazonTransactions(
         date: isoDay(Math.min(...(orderDays.length ? orderDays : dates))),
         products: order.products,
         lineTotals: order.lineTotals,
+        matchDates: [...new Set(dates)].map(isoDay),
+        ...(order.unsegmentedProductText
+          ? { unsegmentedProductText: order.unsegmentedProductText }
+          : {}),
         currency: order.currency,
         kind: 'purchase',
       } satisfies AmazonReviewOption,
@@ -298,6 +362,9 @@ export function matchAmazonTransactions(
           ),
           products: order.products,
           lineTotals: order.lineTotals,
+          ...(order.unsegmentedProductText
+            ? { unsegmentedProductText: order.unsegmentedProductText }
+            : {}),
           currency: order.currency,
           kind: 'purchase',
         } satisfies AmazonReviewOption,
@@ -320,7 +387,7 @@ export function matchAmazonTransactions(
     let nearestDistance = Infinity;
     let nearestCount = 0;
     let hasConflict = (purchasesByOrderId.get(option.orderId) ?? 0) > 1;
-    for (const [id, distance] of candidates) {
+    for (const [id, { distance }] of candidates) {
       if (distance < nearestDistance) {
         nearestDistance = distance;
         nearestCount = 0;
@@ -328,7 +395,7 @@ export function matchAmazonTransactions(
       if (distance === nearestDistance) nearestCount++;
       if ((purchasesByTransaction.get(id) ?? 0) > 1) hasConflict = true;
     }
-    for (const [id, distance] of candidates) {
+    for (const [id, { distance, day }] of candidates) {
       const sharedCharge = (purchasesByTransaction.get(id) ?? 0) > 1;
       if (!sharedCharge && distance !== nearestDistance) continue;
       const reason = hasConflict
@@ -336,7 +403,14 @@ export function matchAmazonTransactions(
         : nearestCount > 1
           ? 'purchase-date-tie'
           : undefined;
-      propose(id, { option, reason });
+      propose(id, {
+        option: {
+          ...option,
+          qualifyingDate: isoDay(day),
+          dateGapDays: distance,
+        },
+        reason,
+      });
     }
   }
 
@@ -350,7 +424,7 @@ export function matchAmazonTransactions(
       knownBankDestination: boolean;
     }
   >();
-  for (const refund of data.refunds ?? []) {
+  for (const refund of 'source' in data ? [] : (data.refunds ?? [])) {
     const destination = refundDestination(refund.destination);
     const day = toDay(refund.date);
     const currency = normalizeCurrency(refund.currency);
@@ -499,30 +573,31 @@ export function matchAmazonTransactions(
               ? matchingRefunds[0]
               : undefined;
         const details =
-          option &&
-          (option.kind === 'purchase'
-            ? {
-                kind: 'purchase' as const,
-                orderId: option.orderId,
-                items: option.products.map((productName, index) => ({
-                  productName,
-                  lineTotal: formatNoteAmount(
-                    option.lineTotals?.[index] ?? '',
-                    currency,
-                  ),
-                })),
-              }
-            : {
-                kind: 'refund' as const,
-                orderId: option.orderId,
-                refundAmount: formatMinorAmount(option.amount, currency),
-                originalItems: option.products,
-                identity: {
-                  date: option.refundDate!,
-                  currency: option.currency!,
-                  amount: option.amount,
-                },
-              });
+          !('source' in data) && option
+            ? option.kind === 'purchase'
+              ? {
+                  kind: 'purchase' as const,
+                  orderId: option.orderId,
+                  items: option.products.map((productName, index) => ({
+                    productName,
+                    lineTotal: formatNoteAmount(
+                      option.lineTotals?.[index] ?? '',
+                      currency,
+                    ),
+                  })),
+                }
+              : {
+                  kind: 'refund' as const,
+                  orderId: option.orderId,
+                  refundAmount: formatMinorAmount(option.amount, currency),
+                  originalItems: option.products,
+                  identity: {
+                    date: option.refundDate!,
+                    currency: option.currency!,
+                    amount: option.amount,
+                  },
+                }
+            : undefined;
         const update = details && planAmazonNoteUpdate(currentNotes, details);
         const status =
           update?.status === 'identical'
@@ -574,6 +649,13 @@ export function matchAmazonTransactions(
       return {
         ...row,
         options: proposals.map(proposal => proposal.option),
+        ...(amount < 0
+          ? {
+              manualOptions:
+                availableOrdersByCurrency.get(normalizeCurrency(currency)) ??
+                [],
+            }
+          : {}),
         status: reason ? 'needs-review' : 'matched',
         ...(reason ? { reason } : {}),
       };
