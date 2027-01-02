@@ -64,6 +64,51 @@ function amazonExport(
 }
 
 describe('matchAmazonTransactions', () => {
+  it('does not stage a ZIP replacement for an unknown same-order Notes block', () => {
+    const notes = '[Amazon Order: order-1]\nUser annotation\n[/Amazon]';
+    const rows = matchAmazonTransactions(
+      [transaction('charge')],
+      amazonExport([item()]),
+      buildAmazonNotesIndex([{ id: 'charge', notes }]),
+    );
+    expect(rows[0].attachment?.status).toBe('unavailable');
+    expect(rows[0].attachment?.unsafeZipReplacement).toBe(true);
+  });
+  it('previews an eligible same-order PDF replacement while protecting priced ZIP details', () => {
+    const orderId = '111-1234567-1234567';
+    const data = {
+      source: 'pdf' as const,
+      ...reconcileAmazonPdfOrders(
+        [
+          {
+            status: 'valid',
+            orderId,
+            date: '2026-11-29',
+            total: '53.11',
+            products: ['New item'],
+          },
+        ],
+        'USD',
+      ),
+    };
+    const pdfNotes = `[Amazon Order: ${orderId}]\nSource: Order history PDF\nProduct text:\n  > Old item\n[/Amazon]`;
+    const zipNotes = `[Amazon Order: ${orderId}]\nSource: Order history PDF\n- Old item ($53.11)\n[/Amazon]`;
+    const rowFor = (notes: string) =>
+      matchAmazonTransactions(
+        [transaction('charge')],
+        data,
+        buildAmazonNotesIndex([{ id: 'charge', notes }]),
+      )[0];
+    expect(rowFor(pdfNotes).attachment).toMatchObject({
+      status: 'different',
+      current: pdfNotes,
+      proposed: `[Amazon Order: ${orderId}]\nSource: Order history PDF\nProduct text:\n  > New item\n[/Amazon]`,
+    });
+    expect(rowFor(zipNotes).attachment).toMatchObject({
+      status: 'unavailable',
+      pdfBlockReason: 'not-pdf-only',
+    });
+  });
   it('counts distinct valid unowned orders without suggestions once at review start', () => {
     const data = amazonExport([
       item({ orderId: 'suggested', total: '53.11' }),

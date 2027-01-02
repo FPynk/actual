@@ -23,6 +23,7 @@ type AmazonMatchReviewProps = {
   rows: readonly AmazonReviewRow[];
   actualAmountScale?: boolean;
   onSelectionChange?: (selection: AmazonReviewSelection) => void;
+  onPreviewSelected?: (selection: AmazonReviewSelection) => void;
   onAttachSelected?: (
     selection: AmazonReviewSelection & { entries: AmazonAttachmentSelection[] },
   ) => void;
@@ -57,6 +58,7 @@ export function AmazonMatchReview({
   actualAmountScale = false,
   onSelectionChange,
   onAttachSelected,
+  onPreviewSelected,
 }: AmazonMatchReviewProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage;
@@ -414,9 +416,21 @@ export function AmazonMatchReview({
                       {row.status === 'previously-attached' &&
                         row.attachment?.status === 'unavailable' && (
                           <div>
-                            <Trans>
-                              No comparable details were found in this export.
-                            </Trans>
+                            {row.attachment.unsafeZipReplacement ? (
+                              <Trans>
+                                Replacement is unavailable because the existing
+                                Amazon Notes are incomplete or unfamiliar.
+                              </Trans>
+                            ) : row.attachment.pdfBlockReason ? (
+                              <Trans>
+                                PDF cannot replace priced or uncertain Amazon
+                                details.
+                              </Trans>
+                            ) : (
+                              <Trans>
+                                No comparable details were found in this export.
+                              </Trans>
+                            )}
                           </div>
                         )}
                     </td>
@@ -532,9 +546,13 @@ export function AmazonMatchReview({
           isDisabled={
             !selectedIds.length ||
             selectedIds.length > maxAmazonAttachmentBatchSize ||
-            !onAttachSelected
+            (!onAttachSelected && !onPreviewSelected)
           }
           onPress={() => {
+            if (onPreviewSelected) {
+              onPreviewSelected(selection);
+              return;
+            }
             const entries = rows.flatMap(row => {
               const option = selectedOption(row);
               if (!option || !row.snapshot || deselected.has(row.id)) return [];
@@ -590,7 +608,9 @@ export function AmazonMatchReview({
             onAttachSelected?.({ ...selection, entries });
           }}
         >
-          {t('Attach selected ({{count}})', { count: selectedIds.length })}
+          {onPreviewSelected
+            ? t('Review selected ({{count}})', { count: selectedIds.length })
+            : t('Attach selected ({{count}})', { count: selectedIds.length })}
         </Button>
         {!onAttachSelected && (
           <div style={{ flexBasis: '100%', color: theme.tableTextSubdued }}>

@@ -6,11 +6,17 @@ import {
 import type { AmazonExport } from './amazon-export';
 import {
   amazonRefundKey,
+  canReplaceAmazonPurchaseWithZip,
   parseAmazonNotes,
   planAmazonNoteUpdate,
+  planAmazonPdfNotePreview,
 } from './amazon-notes';
-import type { AmazonAttachmentSnapshot } from './amazon-notes';
+import type {
+  AmazonAttachmentSnapshot,
+  AmazonPdfNotePreview,
+} from './amazon-notes';
 import type { reconcileAmazonPdfOrders } from './amazon-pdf-batch';
+import { amazonReviewProductText } from './amazon-review-product-text';
 
 export type AmazonMatchingData =
   | AmazonExport
@@ -68,6 +74,11 @@ export type AmazonReviewRow = AmazonTransaction & {
     current?: string;
     proposed?: string;
     option?: AmazonReviewOption;
+    unsafeZipReplacement?: boolean;
+    pdfBlockReason?: Extract<
+      AmazonPdfNotePreview,
+      { status: 'blocked' }
+    >['reason'];
   };
   reason?:
     | 'purchase-conflict'
@@ -639,7 +650,19 @@ export function matchAmazonTransactions(
                   },
                 }
             : undefined;
-        const update = details && planAmazonNoteUpdate(currentNotes, details);
+        const unsafeZipReplacement =
+          details?.kind === 'purchase' &&
+          !canReplaceAmazonPurchaseWithZip(currentNotes, details.orderId);
+        const update = unsafeZipReplacement
+          ? undefined
+          : details
+            ? planAmazonNoteUpdate(currentNotes, details)
+            : 'source' in data && option?.kind === 'purchase'
+              ? planAmazonPdfNotePreview(currentNotes, {
+                  orderId: option.orderId,
+                  productText: amazonReviewProductText(option),
+                })
+              : undefined;
         const status =
           update?.status === 'identical'
             ? 'identical'
@@ -660,6 +683,10 @@ export function matchAmazonTransactions(
             proposed:
               proposed?.status === 'attached' ? proposed.block.text : undefined,
             option,
+            ...(unsafeZipReplacement ? { unsafeZipReplacement: true } : {}),
+            ...(update?.status === 'blocked'
+              ? { pdfBlockReason: update.reason }
+              : {}),
           },
         };
       }

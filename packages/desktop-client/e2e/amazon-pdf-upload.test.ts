@@ -165,6 +165,28 @@ test('stages a synthetic PDF and reviews its page-break text without saving', as
     await expect(
       page.getByText(/Attachment saving is not available yet/),
     ).toBeVisible();
+    await page.getByRole('button', { name: 'Review selected (1)' }).click();
+    const selectionPreview = page.getByRole('dialog', {
+      name: 'Review selected PDF matches',
+    });
+    await expect(selectionPreview).toContainText('Total transactions: 1');
+    await expect(selectionPreview).toContainText(
+      'No transactions have been changed.',
+    );
+    await pause();
+    await selectionPreview
+      .getByRole('button', { name: 'Keep reviewing' })
+      .click();
+    const notes = await page.evaluate(async () => {
+      const { data } = await window.$query(
+        window
+          .$q('transactions')
+          .filter({ notes: { $like: 'Synthetic PDF demo%' } })
+          .select(['notes']),
+      );
+      return data[0]?.notes;
+    });
+    expect(notes).toBe('Synthetic PDF demo');
     await pause();
   } finally {
     await context.close();

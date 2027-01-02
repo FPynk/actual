@@ -25,6 +25,7 @@ import {
 } from './amazon-review-data';
 import { AmazonExportUpload } from './AmazonExportUpload';
 import { AmazonMatchReview } from './AmazonMatchReview';
+import type { AmazonReviewSelection } from './AmazonMatchReview';
 import { AmazonPdfUpload } from './AmazonPdfUpload';
 
 export function AmazonReviewPage({
@@ -109,6 +110,7 @@ function AmazonReviewSession({
     entries: AmazonAttachmentSelection[];
     hiddenCount: number;
   }>();
+  const [pdfPreview, setPdfPreview] = useState<AmazonReviewSelection>();
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState('');
   const applyingRef = useRef(false);
@@ -140,6 +142,14 @@ function AmazonReviewSession({
   const hasUnconfirmedWork =
     stage?.status !== 'success' &&
     (staged || stage?.status === 'results' || stage?.status === 'matching');
+  const pdfSelectedIds = new Set(pdfPreview?.selectedIds ?? []);
+  const pdfReplacementCount =
+    stage?.status === 'results'
+      ? stage.rows.filter(
+          row =>
+            pdfSelectedIds.has(row.id) && row.status === 'previously-attached',
+        ).length
+      : 0;
   useEffect(() => {
     if (!hasUnconfirmedWork) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -425,6 +435,9 @@ function AmazonReviewSession({
             <AmazonMatchReview
               rows={stage.rows}
               actualAmountScale={stage.source === 'pdf'}
+              onPreviewSelected={
+                stage.source === 'pdf' ? setPdfPreview : undefined
+              }
               onAttachSelected={
                 stage.source === 'pdf'
                   ? undefined
@@ -640,6 +653,65 @@ function AmazonReviewSession({
                   <Trans>Discard review</Trans>
                 </Button>
               </View>
+            </Dialog>
+          </Modal>
+        </ModalOverlay>
+      )}
+      {pdfPreview && stage?.status === 'results' && (
+        <ModalOverlay
+          isOpen
+          onOpenChange={open => {
+            if (!open) setPdfPreview(undefined);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 3000,
+            display: 'grid',
+            placeItems: 'center',
+            backgroundColor: `color-mix(in srgb, ${theme.pageBackground} 70%, transparent)`,
+          }}
+        >
+          <Modal isDismissable>
+            <Dialog
+              aria-label={t('Review selected PDF matches')}
+              style={{
+                backgroundColor: theme.modalBackground,
+                color: theme.pageText,
+                borderRadius: 8,
+                padding: 20,
+                maxWidth: 'min(480px, 90vw)',
+              }}
+            >
+              <h2>
+                <Trans>Review selected PDF matches</Trans>
+              </h2>
+              <p>
+                {t('New attachments: {{count}}', {
+                  count: pdfPreview.selectedIds.length - pdfReplacementCount,
+                })}
+              </p>
+              <p>
+                {t('Replacements: {{count}}', { count: pdfReplacementCount })}
+              </p>
+              <p>
+                {t(
+                  'Total transactions: {{count}} · Hidden by filters: {{hidden}}',
+                  {
+                    count: pdfPreview.selectedIds.length,
+                    hidden: pdfPreview.hiddenCount,
+                  },
+                )}
+              </p>
+              <p>
+                <Trans>
+                  PDF attachment saving is not available yet. No transactions
+                  have been changed.
+                </Trans>
+              </p>
+              <Button onPress={() => setPdfPreview(undefined)}>
+                <Trans>Keep reviewing</Trans>
+              </Button>
             </Dialog>
           </Modal>
         </ModalOverlay>

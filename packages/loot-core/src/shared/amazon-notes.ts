@@ -1,4 +1,4 @@
-import { getCurrency, getDecimalPlaces } from './currencies';
+import { currencies, getCurrency, getDecimalPlaces } from './currencies';
 
 export const maxAmazonAttachmentBatchSize = 1000;
 
@@ -285,6 +285,205 @@ export function formatAmazonNoteBlock(
       : []),
     closingMarker,
   ].join('\n');
+}
+
+export type AmazonPdfNotePreviewDetails = {
+  orderId: string;
+  productText: readonly string[];
+};
+
+export type AmazonPdfNotePreview =
+  | { status: 'append' | 'replace' | 'identical'; notes: string; block: string }
+  | {
+      status: 'blocked';
+      reason:
+        | 'invalid-details'
+        | 'malformed'
+        | 'ambiguous'
+        | 'different-order'
+        | 'not-pdf-only';
+    };
+
+export function formatAmazonPdfNoteBlock(
+  details: AmazonPdfNotePreviewDetails,
+): string | null {
+  if (
+    !/^\d{3}-\d{7}-\d{7}$/.test(details.orderId) ||
+    /[\r\n]/.test(details.orderId) ||
+    details.productText.length === 0 ||
+    details.productText.some(text => !text.trim())
+  ) {
+    return null;
+  }
+  return [
+    `[Amazon Order: ${details.orderId}]`,
+    'Source: Order history PDF',
+    'Product text:',
+    ...details.productText.map(text => '  > ' + productNameInNote(text)),
+    closingMarker,
+  ].join('\n');
+}
+
+function isUnambiguouslyPdfOnlyPurchase(block: AmazonNoteBlock): boolean {
+  const lines = block.text.split(/\r\n?|\n/);
+  const content = lines.slice(3, -1);
+  return (
+    block.kind === 'purchase' &&
+    lines[1] === 'Source: Order history PDF' &&
+    lines[2] === 'Product text:' &&
+    content.length > 0 &&
+    content.every(
+      line =>
+        line.startsWith('  > ') &&
+        line.slice(4).trim().length > 0 &&
+        !/\([^\r\n]*\)/.test(line) &&
+        !/\p{Sc}|\b\d+[.,]\d+\b/u.test(line) &&
+        !currencies.some(
+          ({ code, symbol }) =>
+            (code &&
+              line
+                .toUpperCase()
+                .split(/[^A-Z]+/)
+                .includes(code)) ||
+            (symbol && /\d/.test(line) && line.includes(symbol)),
+        ),
+    )
+  );
+}
+
+let purchasePriceFormatters:
+  | { code: string; formatter: Intl.NumberFormat }[]
+  | undefined;
+
+function isGeneratedPricedPurchase(block: AmazonNoteBlock): boolean {
+  if (block.kind !== 'purchase') return false;
+  const lines = block.text.split(/\r\n?|\n/).slice(1, -1);
+  if (!lines.length) return false;
+  const items: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith('- ') && line.slice(2).trim()) {
+      items.push(line.slice(2));
+    } else if (
+      line.startsWith('  > ') &&
+      line.slice(4).trim() &&
+      items.length
+    ) {
+      items[items.length - 1] += `\n${line.slice(4)}`;
+    } else {
+      return false;
+    }
+  }
+  return items.every(item => {
+    const price = / \(([^()\r\n]+)\)$/.exec(item);
+    const name = price ? item.slice(0, price.index).trim() : '';
+    if (!name || !price) return false;
+    const amountText = price[1].replace(/\s/g, '');
+    const numericParts = amountText.match(/-?\d[\d,.]*/g);
+    if (
+      numericParts?.length !== 1 ||
+      !/^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(numericParts[0])
+    )
+      return false;
+    const sign = amountText.startsWith('-') ? -1 : 1;
+    const numeric =
+      Number(numericParts[0].replaceAll(',', '')) *
+      (numericParts[0].startsWith('-') ? 1 : sign);
+    if (!Number.isFinite(numeric)) return false;
+    purchasePriceFormatters ??= currencies
+      .filter(({ code }) => Boolean(code))
+      .map(({ code }) => ({
+        code,
+        formatter: new Intl.NumberFormat('en-US', {
+          style: 'currency',
+          currency: code,
+        }),
+      }));
+    return purchasePriceFormatters.some(({ code, formatter }) => {
+      const parts = formatter.formatToParts(numeric);
+      const formatted = parts
+        .map(part => part.value)
+        .join('')
+        .replace(/\s/g, '');
+      const withCode = parts
+        .map(part => (part.type === 'currency' ? code : part.value))
+        .join('')
+        .replace(/\s/g, '');
+      return amountText === formatted || amountText === withCode;
+    });
+  });
+}
+
+export function canReplaceAmazonPurchaseWithZip(
+  notes: string | null | undefined,
+  orderId: string,
+): boolean {
+  if (!orderIdPattern.test(orderId)) return false;
+  const parsed = parseAmazonNotes(notes);
+  return (
+    parsed.status === 'attached' &&
+    parsed.block.orderId === orderId &&
+    (isUnambiguouslyPdfOnlyPurchase(parsed.block) ||
+      isGeneratedPricedPurchase(parsed.block))
+  );
+}
+
+export function planAmazonPdfNotePreview(
+  notes: string | null | undefined,
+  details: AmazonPdfNotePreviewDetails,
+): AmazonPdfNotePreview {
+  const currentNotes = notes ?? '';
+  const parsed = parseAmazonNotes(currentNotes);
+  if (parsed.status === 'malformed' || parsed.status === 'ambiguous') {
+    return { status: 'blocked', reason: parsed.status };
+  }
+  const block = formatAmazonPdfNoteBlock(details);
+  if (block === null) return { status: 'blocked', reason: 'invalid-details' };
+
+  if (parsed.status === 'attached') {
+    if (
+      parsed.block.kind !== 'purchase' ||
+      parsed.block.orderId !== details.orderId
+    ) {
+      return { status: 'blocked', reason: 'different-order' };
+    }
+    if (parsed.block.text.replace(/\r\n?|\n/g, '\n') === block) {
+      return {
+        status: 'identical',
+        notes: currentNotes,
+        block: parsed.block.text,
+      };
+    }
+    if (!isUnambiguouslyPdfOnlyPurchase(parsed.block)) {
+      return { status: 'blocked', reason: 'not-pdf-only' };
+    }
+    const lineBreak = parsed.block.text.match(/\r\n?|\n/)?.[0] ?? '\n';
+    return {
+      status: 'replace',
+      notes:
+        currentNotes.slice(0, parsed.block.start) +
+        block.replaceAll('\n', lineBreak) +
+        currentNotes.slice(parsed.block.end),
+      block: block.replaceAll('\n', lineBreak),
+    };
+  }
+
+  const trailingLineBreaks =
+    currentNotes.slice(-4).match(/(?:\r\n|\r|\n){1,2}$/)?.[0] ?? '';
+  const lineBreak =
+    trailingLineBreaks.match(/\r\n?|\n/)?.[0] ??
+    currentNotes.match(/\r\n?|\n/)?.[0] ??
+    '\n';
+  const separator = currentNotes
+    ? lineBreak.repeat(
+        Math.max(0, 2 - (trailingLineBreaks.match(/\r\n?|\n/g)?.length ?? 0)),
+      )
+    : '';
+  const formattedBlock = block.replaceAll('\n', lineBreak);
+  return {
+    status: 'append',
+    notes: currentNotes + separator + formattedBlock,
+    block: formattedBlock,
+  };
 }
 
 export function planAmazonNoteUpdate(

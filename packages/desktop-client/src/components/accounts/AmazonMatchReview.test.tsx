@@ -168,6 +168,60 @@ test('warns and prevents confirming more than 1,000 selected transactions', asyn
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
+test('previews PDF selection counts including rows hidden by search without attaching', async () => {
+  const user = userEvent.setup();
+  const onPreviewSelected = vi.fn();
+  render(
+    <AmazonMatchReview rows={rows} onPreviewSelected={onPreviewSelected} />,
+  );
+  await user.type(screen.getByRole('searchbox'), 'spatulas');
+  await user.click(screen.getByRole('button', { name: 'Review selected (2)' }));
+  expect(onPreviewSelected).toHaveBeenCalledWith({
+    selectedIds: ['kitchen', 'charger'],
+    hiddenCount: 1,
+  });
+});
+
+test('stages a PDF replacement for review without enabling attachment saving', async () => {
+  const user = userEvent.setup();
+  const onPreviewSelected = vi.fn();
+  const attached = {
+    ...rows[4],
+    options: [charger],
+    attachment: {
+      status: 'different' as const,
+      current: 'Existing PDF text',
+      proposed: 'Updated PDF text',
+      option: charger,
+    },
+  };
+  render(
+    <AmazonMatchReview
+      rows={[attached]}
+      onPreviewSelected={onPreviewSelected}
+    />,
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Compare Amazon details' }),
+  );
+  expect(screen.getByText('Existing PDF text')).toBeInTheDocument();
+  expect(screen.getByText('Updated PDF text')).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Review selected (1)' }));
+  expect(onPreviewSelected).toHaveBeenCalledWith({
+    selectedIds: ['attached'],
+    hiddenCount: 0,
+  });
+  expect(
+    screen.queryByRole('button', { name: /Attach selected/ }),
+  ).not.toBeInTheDocument();
+});
+
 test('never offers selection for conflicts, unmatched, or previously attached rows', async () => {
   const user = userEvent.setup();
   render(<AmazonMatchReview rows={rows} />);
@@ -561,6 +615,39 @@ test('requires an explicit replacement choice and does not reselect it with Sele
   await user.click(screen.getByRole('button', { name: 'Deselect all' }));
   await user.click(screen.getByRole('button', { name: 'Select all' }));
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+});
+
+test('explains why a PDF cannot replace protected Amazon details', async () => {
+  const user = userEvent.setup();
+  const attached = {
+    ...rows[4],
+    attachment: {
+      status: 'unavailable' as const,
+      pdfBlockReason: 'not-pdf-only' as const,
+    },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  expect(
+    screen.getByText(/PDF cannot replace priced or uncertain Amazon details/),
+  ).toBeInTheDocument();
+});
+
+test('explains why an unfamiliar Amazon Notes block cannot be replaced', async () => {
+  const user = userEvent.setup();
+  const attached = {
+    ...rows[4],
+    attachment: { status: 'unavailable' as const, unsafeZipReplacement: true },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  expect(
+    screen.getByText(/existing Amazon Notes are incomplete or unfamiliar/),
+  ).toBeInTheDocument();
 });
 
 test('requires confirmation when a replacement amount differs from the transaction', async () => {
