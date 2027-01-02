@@ -152,6 +152,9 @@ test('stages a synthetic PDF and reviews its page-break text without saving', as
     await pause();
     await page.getByRole('button', { name: 'Find matches' }).click();
     await expect(page.getByText('Item 04 Variant')).toBeVisible();
+    await expect(
+      page.getByText('Order history PDFs · USD', { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText('continuation Variant')).toBeVisible();
     await expect(
       page.getByText(/Attachment saving is not available yet/),

@@ -308,7 +308,8 @@ export function AmazonMatchReview({
                 row.status === 'needs-review' && row.options.length > 1;
               const canResolve =
                 row.status === 'needs-review' ||
-                (row.status === 'unmatched' && row.amount < 0) ||
+                ((row.status === 'unmatched' || row.status === 'matched') &&
+                  row.amount < 0) ||
                 (row.status === 'previously-attached' &&
                   row.attachment?.status === 'different');
               const isResolving = resolving.has(row.id);
@@ -363,7 +364,7 @@ export function AmazonMatchReview({
                     </td>
                     <td style={cell}>
                       <AmazonReviewItems
-                        row={row}
+                        row={choice ? { ...row, options: [choice] } : row}
                         actualAmountScale={actualAmountScale}
                         isExpanded={isExpanded}
                         isConflict={isConflict}
@@ -388,7 +389,8 @@ export function AmazonMatchReview({
                             ? t('Hide choices')
                             : row.status === 'previously-attached'
                               ? t('Compare Amazon details')
-                              : row.status === 'unmatched'
+                              : row.status === 'unmatched' ||
+                                  row.status === 'matched'
                                 ? t('Search Amazon orders')
                                 : t('Review options')}
                         </Button>
@@ -699,6 +701,11 @@ function AmazonReviewItems({
                 )}
               </FinancialText>
             </div>
+            {option.qualifyingDate && (
+              <div>
+                {t('Matching date: {{date}}', { date: option.qualifyingDate })}
+              </div>
+            )}
             {option.kind === 'refund' && option.products.length > 0 && (
               <strong>
                 <Trans>Original order items</Trans>

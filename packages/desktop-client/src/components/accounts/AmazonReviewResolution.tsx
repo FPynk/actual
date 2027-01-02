@@ -41,7 +41,6 @@ export function AmazonReviewResolution({
     }).format(amount / (actualAmountScale ? 100 : 10 ** decimalPlaces));
   };
 
-  if (row.status === 'matched') return null;
   const attached = row.attachment;
   if (row.status === 'previously-attached') {
     if (!attached || attached.status === 'malformed') {
@@ -89,14 +88,26 @@ export function AmazonReviewResolution({
           </div>
         </div>
         <p>
-          <Trans>Your personal notes will remain unchanged.</Trans>
+          <Trans>
+            Edits inside the Amazon markers will be overwritten. Your notes
+            outside those markers will remain unchanged.
+          </Trans>
         </p>
         <Button onPress={() => onChoose()}>
           <Trans>Keep original</Trans>
         </Button>{' '}
         <Button
           isDisabled={!attached.option || isReserved(attached.option)}
-          onPress={() => onChoose(attached.option)}
+          onPress={() => {
+            if (
+              attached.option &&
+              Math.abs(row.amount) !== attached.option.amount
+            ) {
+              setWarning(attached.option);
+            } else {
+              onChoose(attached.option);
+            }
+          }}
         >
           <Trans>Replace Amazon details</Trans>
         </Button>
@@ -105,11 +116,81 @@ export function AmazonReviewResolution({
             <Trans>Replacement selected; nothing has been saved.</Trans>
           </p>
         )}
+        {warning && (
+          <ModalOverlay
+            isOpen
+            onOpenChange={isOpen => {
+              if (!isOpen) setWarning(undefined);
+            }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 3000,
+              display: 'grid',
+              placeItems: 'center',
+              backgroundColor: `color-mix(in srgb, ${theme.pageBackground} 70%, transparent)`,
+            }}
+          >
+            <Modal isDismissable>
+              <Dialog
+                aria-label={t('Amounts do not match')}
+                style={{
+                  backgroundColor: theme.modalBackground,
+                  color: theme.pageText,
+                  borderRadius: 8,
+                  padding: 20,
+                  maxWidth: 'min(480px, 90vw)',
+                }}
+              >
+                <h2>
+                  <Trans>Amounts do not match</Trans>
+                </h2>
+                <p>
+                  {t('Amazon order: {{amount}}', {
+                    amount: format(warning.amount),
+                  })}
+                </p>
+                <p>
+                  {t('Bank charge: {{amount}}', {
+                    amount: format(Math.abs(row.amount)),
+                  })}
+                </p>
+                <p>
+                  {t('Difference: {{amount}}', {
+                    amount: format(
+                      Math.abs(Math.abs(row.amount) - warning.amount),
+                    ),
+                  })}
+                </p>
+                <p>
+                  <Trans>
+                    Only Notes would change after confirmation. The bank charge
+                    stays unchanged.
+                  </Trans>
+                </p>
+                <Button onPress={() => setWarning(undefined)}>
+                  <Trans>Cancel</Trans>
+                </Button>{' '}
+                <Button
+                  variant="primary"
+                  isDisabled={isReserved(warning)}
+                  onPress={() => {
+                    onChoose(warning);
+                    setWarning(undefined);
+                  }}
+                >
+                  <Trans>Use this order anyway</Trans>
+                </Button>
+              </Dialog>
+            </Modal>
+          </ModalOverlay>
+        )}
       </div>
     );
   }
 
-  const manual = row.status === 'unmatched' && row.amount < 0;
+  const manual =
+    (row.status === 'unmatched' || row.status === 'matched') && row.amount < 0;
   const options = manual ? (row.manualOptions ?? []) : row.options;
   if (!manual && row.status !== 'needs-review') return null;
   const available = options.filter(option =>

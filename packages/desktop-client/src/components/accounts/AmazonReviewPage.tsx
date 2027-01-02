@@ -68,6 +68,7 @@ type MatchStage =
       filename: string;
       rows: AmazonReviewRow[];
       source: 'pdf' | 'zip';
+      currency: string;
     }
   | {
       status: 'success';
@@ -170,7 +171,7 @@ function AmazonReviewSession({
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
-        setStage({ status: 'results', filename, rows, source });
+        setStage({ status: 'results', filename, rows, source, currency });
       }
     } catch {
       if (!controller.signal.aborted) setStage({ status: 'error' });
@@ -289,6 +290,15 @@ function AmazonReviewSession({
                       accountName,
                     })}
         </output>
+        {stage?.status === 'results' && (
+          <div>
+            {stage.source === 'pdf'
+              ? t('Order history PDFs')
+              : t('Amazon export ZIP')}
+            {' · '}
+            {stage.currency}
+          </div>
+        )}
         {stage?.status !== 'success' && (
           <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
             {(['pdf', 'zip'] as const).map(option => (

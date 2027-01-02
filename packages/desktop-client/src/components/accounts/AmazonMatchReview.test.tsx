@@ -392,6 +392,51 @@ test('requires explicit approval for a manual amount mismatch and preserves the 
   });
 });
 
+test('allows a matched purchase to be corrected using another imported order', async () => {
+  const user = userEvent.setup();
+  const onSelectionChange = vi.fn();
+  const row = { ...rows[0], manualOptions: [kitchen, charger] };
+  render(
+    <AmazonMatchReview rows={[row]} onSelectionChange={onSelectionChange} />,
+  );
+
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search imported Amazon orders' }),
+    'order-charger',
+  );
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Difference: $34.12');
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }),
+  );
+  expect(onSelectionChange).toHaveBeenLastCalledWith({
+    selectedIds: ['kitchen'],
+    hiddenCount: 0,
+  });
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Use this order anyway' }),
+  );
+  expect(screen.getByText('Selected: order-charger')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Hide choices' }));
+  expect(screen.getByText('USB-C charging cable')).toBeInTheDocument();
+  expect(screen.queryByText(/Kitchen spatulas/)).not.toBeInTheDocument();
+});
+
+test('shows the qualifying date used for a suggested purchase match', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[0],
+    options: [{ ...kitchen, qualifyingDate: '2026-12-02', dateGapDays: 1 }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'View order details' }));
+  expect(screen.getByText(/Matching date: 2026-12-02/)).toBeInTheDocument();
+});
+
 test('shows fractional stored yen amounts accurately in PDF mismatch warnings', async () => {
   const user = userEvent.setup();
   const row = {
@@ -452,6 +497,9 @@ test('requires an explicit replacement choice and does not reselect it with Sele
   );
   expect(screen.getByText('Old details')).toBeInTheDocument();
   expect(screen.getByText('New details')).toBeInTheDocument();
+  expect(
+    screen.getByText(/edits inside the Amazon markers will be overwritten/i),
+  ).toBeInTheDocument();
   await user.click(
     screen.getByRole('button', { name: 'Replace Amazon details' }),
   );
@@ -459,6 +507,46 @@ test('requires an explicit replacement choice and does not reselect it with Sele
   await user.click(screen.getByRole('button', { name: 'Deselect all' }));
   await user.click(screen.getByRole('button', { name: 'Select all' }));
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+});
+
+test('requires confirmation when a replacement amount differs from the transaction', async () => {
+  const user = userEvent.setup();
+  const attached = {
+    ...rows[4],
+    options: [kitchen],
+    attachment: {
+      status: 'different' as const,
+      current: 'Old details',
+      proposed: 'New details',
+      option: kitchen,
+    },
+  };
+  render(<AmazonMatchReview rows={[attached]} />);
+  await user.click(
+    screen.getByRole('button', { name: 'Previously attached 1' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Compare Amazon details' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  expect(screen.getByRole('dialog')).toHaveTextContent('Difference: $34.12');
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }),
+  );
+  expect(
+    screen.queryByText('Replacement selected; nothing has been saved.'),
+  ).not.toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Replace Amazon details' }),
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Use this order anyway' }),
+  );
+  expect(
+    screen.getByText('Replacement selected; nothing has been saved.'),
+  ).toBeInTheDocument();
 });
 
 test('deselection clears a manual radio choice using the keyboard', async () => {
