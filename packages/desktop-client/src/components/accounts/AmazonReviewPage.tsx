@@ -365,11 +365,16 @@ function AmazonReviewSession({
             </Trans>
           </div>
         )}
-        {stage?.status === 'results' && stage.source === 'pdf' && (
-          <Button style={{ alignSelf: 'flex-start' }} onPress={cancelMatching}>
-            <Trans>Back to upload</Trans>
-          </Button>
-        )}
+        {stage?.status === 'results' &&
+          stage.source === 'pdf' &&
+          stage.rows.length > 0 && (
+            <Button
+              style={{ alignSelf: 'flex-start' }}
+              onPress={cancelMatching}
+            >
+              <Trans>Back to upload</Trans>
+            </Button>
+          )}
         {stage?.status === 'results' &&
           (stage.rows.length ? (
             <AmazonMatchReview

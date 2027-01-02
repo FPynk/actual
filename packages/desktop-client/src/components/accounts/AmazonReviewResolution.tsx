@@ -25,13 +25,19 @@ export function AmazonReviewResolution({
   const { t, i18n } = useTranslation();
   const [query, setQuery] = useState('');
   const [warning, setWarning] = useState<AmazonReviewOption>();
-  const format = (amount: number) =>
-    new Intl.NumberFormat(i18n.resolvedLanguage, {
+  const format = (amount: number) => {
+    const decimalPlaces = getDecimalPlaces(row.currency);
+    const displayedPlaces =
+      actualAmountScale && amount % 100 !== 0
+        ? Math.max(2, decimalPlaces)
+        : decimalPlaces;
+    return new Intl.NumberFormat(i18n.resolvedLanguage, {
       style: 'currency',
       currency: row.currency,
-    }).format(
-      amount / (actualAmountScale ? 100 : 10 ** getDecimalPlaces(row.currency)),
-    );
+      minimumFractionDigits: displayedPlaces,
+      maximumFractionDigits: displayedPlaces,
+    }).format(amount / (actualAmountScale ? 100 : 10 ** decimalPlaces));
+  };
 
   if (row.status === 'matched') return null;
   const attached = row.attachment;

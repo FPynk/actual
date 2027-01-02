@@ -392,6 +392,26 @@ test('requires explicit approval for a manual amount mismatch and preserves the 
   });
 });
 
+test('shows fractional stored yen amounts accurately in PDF mismatch warnings', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[3],
+    amount: -499999,
+    currency: 'JPY',
+    manualOptions: [{ ...kitchen, amount: 500000, currency: 'JPY' }],
+  };
+  render(<AmazonMatchReview rows={[row]} actualAmountScale />);
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  expect(screen.getByText(/4,999\.99/)).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent(/Bank charge: .*4,999\.99/);
+  expect(dialog).toHaveTextContent(/Difference: .*0\.01/);
+});
+
 test('requires an explicit replacement choice and does not reselect it with Select all', async () => {
   const user = userEvent.setup();
   const attached = {

@@ -791,9 +791,13 @@ function formatAmount(
   actualAmountScale = false,
 ) {
   const decimalPlaces = getDecimalPlaces(currency);
+  const displayedPlaces =
+    actualAmountScale && amount % 100 !== 0
+      ? Math.max(2, decimalPlaces)
+      : decimalPlaces;
   const options: Intl.NumberFormatOptions = {
-    minimumFractionDigits: decimalPlaces,
-    maximumFractionDigits: decimalPlaces,
+    minimumFractionDigits: displayedPlaces,
+    maximumFractionDigits: displayedPlaces,
   };
   if (/^[A-Za-z]{3}$/.test(currency)) {
     options.style = 'currency';

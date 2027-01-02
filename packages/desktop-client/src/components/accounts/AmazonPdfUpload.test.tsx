@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { readAmazonPdfBatch } from './amazon-pdf-import';
@@ -162,4 +168,38 @@ test('accepts another dropped PDF after staging files', async () => {
   );
   await waitFor(() => expect(screen.getByText('two.pdf')).toBeInTheDocument());
   expect(vi.mocked(readAmazonPdfBatch).mock.calls.at(-1)?.[0]).toHaveLength(2);
+});
+
+test('ignores a late PDF result after its file is removed', async () => {
+  let resolveRead!: (value: typeof ready) => void;
+  vi.mocked(readAmazonPdfBatch).mockImplementation(
+    () =>
+      new Promise(resolve => {
+        resolveRead = resolve;
+      }),
+  );
+  const user = userEvent.setup();
+  render(
+    <AmazonPdfUpload
+      currencyCode="USD"
+      canMatch
+      onStagedChange={vi.fn()}
+      onFindMatches={vi.fn()}
+    />,
+  );
+  await user.selectOptions(
+    screen.getByLabelText('Currency of these orders'),
+    'USD',
+  );
+  await user.upload(
+    screen.getByLabelText('Amazon order history PDFs'),
+    new File(['one'], 'one.pdf', { type: 'application/pdf' }),
+  );
+  await waitFor(() => expect(readAmazonPdfBatch).toHaveBeenCalledOnce());
+  const signal = vi.mocked(readAmazonPdfBatch).mock.calls[0][2];
+  await user.click(screen.getByRole('button', { name: 'Remove one.pdf' }));
+  expect(signal.aborted).toBe(true);
+  await act(async () => resolveRead(ready));
+  expect(screen.queryByText(/orders ready/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Find matches' })).toBeDisabled();
 });
