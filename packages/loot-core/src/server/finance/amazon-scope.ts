@@ -34,6 +34,23 @@ const textFields = new Set([
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const comparisonOps = new Set(['$eq', '$ne', '$lt', '$lte', '$gt', '$gte']);
 
+function isWholeUnitAbsoluteTransform(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const outer = Object.entries(value);
+  if (outer.length !== 1 || outer[0][0] !== '$abs') return false;
+  const inner = outer[0][1];
+  if (!inner || typeof inner !== 'object' || Array.isArray(inner)) return false;
+  const entries = Object.entries(inner);
+  if (entries.length !== 1 || entries[0][0] !== '$idiv') return false;
+  const args = entries[0][1];
+  return (
+    Array.isArray(args) &&
+    args.length === 2 &&
+    args[0] === '$' &&
+    args[1] === 100
+  );
+}
+
 function validFilters(filters: readonly ObjectExpression[]) {
   let count = 0;
   function expression(value: unknown, depth: number): boolean {
@@ -50,7 +67,7 @@ function validFilters(filters: readonly ObjectExpression[]) {
     return Object.entries(value).every(([field, condition]) => {
       if (field === '$and' || field === '$or') {
         return Array.isArray(condition)
-          ? condition.every(item => expression(item, depth + 1))
+          ? Array.from(condition).every(item => expression(item, depth + 1))
           : expression(condition, depth + 1);
       }
       const kind = idFields.has(field)
@@ -91,7 +108,13 @@ function validFilters(filters: readonly ObjectExpression[]) {
         if (kind === 'date') {
           return /^\d{4}-\d{2}-\d{2}$/.test(input) && comparisonOps.has(op);
         }
-        return comparisonOps.has(op) || op === '$like' || op === '$notlike';
+        return (
+          comparisonOps.has(op) ||
+          op === '$like' ||
+          op === '$notlike' ||
+          op === '$regexp' ||
+          op === '$notregexp'
+        );
       }
       function rule(input: unknown): boolean {
         if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -111,7 +134,7 @@ function validFilters(filters: readonly ObjectExpression[]) {
             return (
               val === '$abs' ||
               val === '$neg' ||
-              JSON.stringify(val) === '{"$abs":{"$idiv":["$",100]}}'
+              isWholeUnitAbsoluteTransform(val)
             );
           }
           if (op === '$oneof' && kind === 'id') {
@@ -119,7 +142,7 @@ function validFilters(filters: readonly ObjectExpression[]) {
               Array.isArray(val) &&
               val.length <= 1000 &&
               (count += val.length) <= 1000 &&
-              val.every(
+              Array.from(val).every(
                 item => typeof item === 'string' && idPattern.test(item),
               )
             );
@@ -130,7 +153,7 @@ function validFilters(filters: readonly ObjectExpression[]) {
       return Array.isArray(condition)
         ? condition.length > 0 &&
             (count += condition.length) <= 1000 &&
-            condition.every(
+            Array.from(condition).every(
               item =>
                 Boolean(item) &&
                 typeof item === 'object' &&
@@ -141,7 +164,8 @@ function validFilters(filters: readonly ObjectExpression[]) {
     });
   }
   return (
-    filters.length <= 100 && filters.every(filter => expression(filter, 0))
+    filters.length <= 100 &&
+    Array.from(filters).every(filter => expression(filter, 0))
   );
 }
 
@@ -196,7 +220,9 @@ export async function amazonScopeContainsSelections(
     if (
       !Array.isArray(scope.checkedIds) ||
       scope.checkedIds.length > 10000 ||
-      scope.checkedIds.some(id => typeof id !== 'string' || !idPattern.test(id))
+      Array.from(scope.checkedIds).some(
+        id => typeof id !== 'string' || !idPattern.test(id),
+      )
     ) {
       return 'unsupported' as const;
     }

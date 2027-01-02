@@ -190,6 +190,28 @@ test.each([
   expect((await db.getTransaction('one')).notes).toBe('personal');
 });
 
+test('rejects malformed numeric scope transforms without throwing or writing', async () => {
+  const cyclic: Record<string, unknown> = {};
+  cyclic.$abs = cyclic;
+  for (const transform of [
+    1n,
+    cyclic,
+    { $abs: { $idiv: ['$', 100], extra: undefined } },
+  ]) {
+    expect(
+      await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        token,
+        scope: {
+          ...scope,
+          filters: [{ amount: { $transform: transform, $eq: 1 } }],
+        },
+        selections: [pdfSelection('one', '111-1111111-1111111')],
+      }),
+    ).toEqual({ status: 'unsupported-scope' });
+  }
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
 test('rejects an empty PDF currency', async () => {
   const entry = pdfSelection('one', '111-1111111-1111111');
   entry.details.currency = '';
@@ -201,6 +223,52 @@ test('rejects an empty PDF currency', async () => {
     }),
   ).toEqual({ status: 'invalid' });
 });
+
+test('rejects missing PDF product fragments and malformed dates without claiming the order', async () => {
+  const entry = pdfSelection('one', '111-1111111-1111111');
+  const holes = {
+    ...entry,
+    details: { ...entry.details, productText: new Array<string>(1) },
+  };
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      scope,
+      selections: [holes],
+    }),
+  ).toEqual({ status: 'invalid' });
+  const badDate = {
+    ...entry,
+    details: {
+      ...entry.details,
+      date: { toString: null, valueOf: null } as unknown as string,
+    },
+  };
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      scope,
+      selections: [badDate],
+    }),
+  ).toEqual({ status: 'invalid' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test.each([
+  { notes: { $regexp: '^personal$' } },
+  { notes: { $notregexp: 'not-present' } },
+])(
+  'preserves supported regular-expression register filters: %j',
+  async filter => {
+    expect(
+      await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        token,
+        scope: { ...scope, filters: [filter] },
+        selections: [pdfSelection('one', '111-1111111-1111111')],
+      }),
+    ).toEqual({ status: 'applied', count: 1 });
+  },
+);
 
 test('rechecks a related category name in the original register search', async () => {
   await db.insertCategoryGroup({ id: 'group', name: 'Expenses', is_income: 0 });

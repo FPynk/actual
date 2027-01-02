@@ -73,13 +73,15 @@ export async function applyAmazonAttachments({
     if (details.kind === 'purchase') {
       if (snapshot.amount >= 0) return { status: 'invalid' as const };
       if (details.source === 'pdf') {
+        if (typeof details.date !== 'string') {
+          return { status: 'invalid' as const };
+        }
         const parsedDate = Date.parse(`${details.date}T00:00:00Z`);
         const approval = details.mismatchApproval;
         if (
           !/^\d{3}-\d{7}-\d{7}$/.test(details.orderId) ||
           !Number.isSafeInteger(details.amount) ||
           details.amount <= 0 ||
-          typeof details.date !== 'string' ||
           !/^\d{4}-\d{2}-\d{2}$/.test(details.date) ||
           !Number.isFinite(parsedDate) ||
           new Date(parsedDate).toISOString().slice(0, 10) !== details.date ||
@@ -88,7 +90,7 @@ export async function applyAmazonAttachments({
           !Array.isArray(details.productText) ||
           !details.productText.length ||
           details.productText.length > 1000 ||
-          details.productText.some(
+          Array.from(details.productText).some(
             text => typeof text !== 'string' || !text.trim(),
           ) ||
           (Math.abs(snapshot.amount) !== details.amount &&
@@ -106,7 +108,7 @@ export async function applyAmazonAttachments({
         !Array.isArray(details.items) ||
         !details.items.length ||
         details.items.length > 1000 ||
-        details.items.some(
+        Array.from(details.items).some(
           item =>
             !item ||
             typeof item.productName !== 'string' ||
@@ -122,7 +124,7 @@ export async function applyAmazonAttachments({
         typeof details.refundAmount !== 'string' ||
         !Array.isArray(details.originalItems) ||
         details.originalItems.length > 1000 ||
-        details.originalItems.some(item => typeof item !== 'string')
+        Array.from(details.originalItems).some(item => typeof item !== 'string')
       ) {
         return { status: 'invalid' as const };
       }
