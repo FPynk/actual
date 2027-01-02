@@ -412,6 +412,25 @@ test('shows fractional stored yen amounts accurately in PDF mismatch warnings', 
   expect(dialog).toHaveTextContent(/Difference: .*0\.01/);
 });
 
+test('retains existing ZIP currency formatting in mismatch warnings', async () => {
+  const user = userEvent.setup();
+  const row = {
+    ...rows[3],
+    amount: -12345,
+    currency: 'CLP',
+    manualOptions: [{ ...kitchen, amount: 12300, currency: 'CLP' }],
+  };
+  render(<AmazonMatchReview rows={[row]} />);
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent(/Bank charge: .*123/);
+  expect(dialog).not.toHaveTextContent('123.45');
+});
+
 test('requires an explicit replacement choice and does not reselect it with Select all', async () => {
   const user = userEvent.setup();
   const attached = {

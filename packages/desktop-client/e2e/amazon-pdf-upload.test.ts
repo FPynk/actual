@@ -97,17 +97,36 @@ test('stages a synthetic PDF and reviews its page-break text without saving', as
         'Order ID,Currency,Product Name,Total Amount,Order Date,Ship Date,Order Status,Original Quantity\nsynthetic-1,USD,Synthetic purchase,14.00,2000-02-26,2000-02-26,Closed,1',
       ),
     );
-    await page
-      .getByLabel('Amazon export ZIP')
-      .setInputFiles({
-        name: 'synthetic.zip',
-        mimeType: 'application/zip',
-        buffer: Buffer.from(await (await writer.close()).arrayBuffer()),
-      });
+    await page.getByLabel('Amazon export ZIP').setInputFiles({
+      name: 'synthetic.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await (await writer.close()).arrayBuffer()),
+    });
     await expect(page.getByText('synthetic.zip')).toBeVisible();
     await page.getByRole('button', { name: 'Order history PDFs' }).click();
     await page.getByRole('button', { name: 'Keep files' }).click();
     await expect(page.getByText('synthetic.zip')).toBeVisible();
+    const zipCurrency = page.getByLabel(
+      'Currency of the transactions in this budget',
+    );
+    if (await zipCurrency.isVisible()) await zipCurrency.selectOption('USD');
+    await page.getByRole('button', { name: 'Find matches' }).click();
+    await expect(
+      page.getByRole('region', { name: 'Amazon match results' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Back to upload' }).click();
+    await page.getByRole('button', { name: 'Keep reviewing' }).click();
+    await expect(
+      page.getByRole('region', { name: 'Amazon match results' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Order history PDFs' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Order history PDFs' }).click();
+    await page.getByRole('button', { name: 'Keep files' }).click();
+    await expect(
+      page.getByRole('region', { name: 'Amazon match results' }),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Order history PDFs' }).click();
     await page.getByRole('button', { name: 'Discard and switch' }).click();
     await expect(page.getByLabel('Currency of these orders')).toHaveValue('');

@@ -101,6 +101,7 @@ function AmazonReviewSession({
   const [format, setFormat] = useState<'pdf' | 'zip'>('pdf');
   const [staged, setStaged] = useState(false);
   const [confirmSwitch, setConfirmSwitch] = useState(false);
+  const [confirmReturn, setConfirmReturn] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     entries: AmazonAttachmentSelection[];
@@ -288,24 +289,31 @@ function AmazonReviewSession({
                       accountName,
                     })}
         </output>
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
+          {(['pdf', 'zip'] as const).map(option => (
+            <Button
+              key={option}
+              variant={format === option ? 'primary' : undefined}
+              onPress={() => {
+                if (format === option) return;
+                if (
+                  staged ||
+                  stage?.status === 'results' ||
+                  stage?.status === 'matching'
+                ) {
+                  setConfirmSwitch(true);
+                } else {
+                  setFormat(option);
+                }
+              }}
+            >
+              {option === 'pdf'
+                ? t('Order history PDFs')
+                : t('Amazon export ZIP')}
+            </Button>
+          ))}
+        </View>
         <div hidden={isReviewing}>
-          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
-            {(['pdf', 'zip'] as const).map(option => (
-              <Button
-                key={option}
-                variant={format === option ? 'primary' : undefined}
-                onPress={() => {
-                  if (format === option) return;
-                  if (staged) setConfirmSwitch(true);
-                  else setFormat(option);
-                }}
-              >
-                {option === 'pdf'
-                  ? t('Order history PDFs')
-                  : t('Amazon export ZIP')}
-              </Button>
-            ))}
-          </View>
           {format === 'zip' ? (
             <AmazonExportUpload
               accountName={accountName}
@@ -365,16 +373,14 @@ function AmazonReviewSession({
             </Trans>
           </div>
         )}
-        {stage?.status === 'results' &&
-          stage.source === 'pdf' &&
-          stage.rows.length > 0 && (
-            <Button
-              style={{ alignSelf: 'flex-start' }}
-              onPress={cancelMatching}
-            >
-              <Trans>Back to upload</Trans>
-            </Button>
-          )}
+        {stage?.status === 'results' && stage.rows.length > 0 && (
+          <Button
+            style={{ alignSelf: 'flex-start' }}
+            onPress={() => setConfirmReturn(true)}
+          >
+            <Trans>Back to upload</Trans>
+          </Button>
+        )}
         {stage?.status === 'results' &&
           (stage.rows.length ? (
             <AmazonMatchReview
@@ -509,8 +515,8 @@ function AmazonReviewSession({
               </h2>
               <p>
                 <Trans>
-                  Your staged files and results will be discarded. No
-                  transactions have changed.
+                  Your staged files and results will be discarded. Switching
+                  formats will not change transactions.
                 </Trans>
               </p>
               <View
@@ -533,6 +539,65 @@ function AmazonReviewSession({
                   }}
                 >
                   <Trans>Discard and switch</Trans>
+                </Button>
+              </View>
+            </Dialog>
+          </Modal>
+        </ModalOverlay>
+      )}
+      {confirmReturn && (
+        <ModalOverlay
+          isOpen
+          onOpenChange={open => {
+            if (!open) setConfirmReturn(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 3000,
+            display: 'grid',
+            placeItems: 'center',
+            backgroundColor: `color-mix(in srgb, ${theme.pageBackground} 70%, transparent)`,
+          }}
+        >
+          <Modal isDismissable>
+            <Dialog
+              aria-label={t('Return to upload?')}
+              style={{
+                backgroundColor: theme.modalBackground,
+                color: theme.pageText,
+                borderRadius: 8,
+                padding: 20,
+                maxWidth: 'min(480px, 90vw)',
+              }}
+            >
+              <h2>
+                <Trans>Return to upload?</Trans>
+              </h2>
+              <p>
+                <Trans>
+                  Your review choices will be discarded, but your staged files
+                  will remain. No transactions will be changed.
+                </Trans>
+              </p>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  justifyContent: 'flex-end',
+                  gap: 8,
+                }}
+              >
+                <Button onPress={() => setConfirmReturn(false)}>
+                  <Trans>Keep reviewing</Trans>
+                </Button>
+                <Button
+                  variant="primary"
+                  onPress={() => {
+                    setConfirmReturn(false);
+                    cancelMatching();
+                  }}
+                >
+                  <Trans>Discard review</Trans>
                 </Button>
               </View>
             </Dialog>

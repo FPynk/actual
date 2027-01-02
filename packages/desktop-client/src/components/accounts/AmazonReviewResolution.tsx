@@ -34,8 +34,10 @@ export function AmazonReviewResolution({
     return new Intl.NumberFormat(i18n.resolvedLanguage, {
       style: 'currency',
       currency: row.currency,
-      minimumFractionDigits: displayedPlaces,
-      maximumFractionDigits: displayedPlaces,
+      ...(actualAmountScale && {
+        minimumFractionDigits: displayedPlaces,
+        maximumFractionDigits: displayedPlaces,
+      }),
     }).format(amount / (actualAmountScale ? 100 : 10 ** decimalPlaces));
   };
 
