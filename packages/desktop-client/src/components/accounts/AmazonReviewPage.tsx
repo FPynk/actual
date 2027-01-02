@@ -8,6 +8,7 @@ import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
 import { maxAmazonAttachmentBatchSize } from '@actual-app/core/shared/amazon-notes';
+import type { AmazonReviewScope } from '@actual-app/core/shared/amazon-notes';
 import type { Query } from '@actual-app/core/shared/query';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -25,7 +26,6 @@ import {
 } from './amazon-review-data';
 import { AmazonExportUpload } from './AmazonExportUpload';
 import { AmazonMatchReview } from './AmazonMatchReview';
-import type { AmazonReviewSelection } from './AmazonMatchReview';
 import { AmazonPdfUpload } from './AmazonPdfUpload';
 
 export function AmazonReviewPage({
@@ -70,6 +70,7 @@ type MatchStage =
       rows: AmazonReviewRow[];
       source: 'pdf' | 'zip';
       currency: string;
+      scope: AmazonReviewScope;
       unmatchedAvailableOrderCount: number;
     }
   | {
@@ -110,7 +111,6 @@ function AmazonReviewSession({
     entries: AmazonAttachmentSelection[];
     hiddenCount: number;
   }>();
-  const [pdfPreview, setPdfPreview] = useState<AmazonReviewSelection>();
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState('');
   const applyingRef = useRef(false);
@@ -142,14 +142,6 @@ function AmazonReviewSession({
   const hasUnconfirmedWork =
     stage?.status !== 'success' &&
     (staged || stage?.status === 'results' || stage?.status === 'matching');
-  const pdfSelectedIds = new Set(pdfPreview?.selectedIds ?? []);
-  const pdfReplacementCount =
-    stage?.status === 'results'
-      ? stage.rows.filter(
-          row =>
-            pdfSelectedIds.has(row.id) && row.status === 'previously-attached',
-        ).length
-      : 0;
   useEffect(() => {
     if (!hasUnconfirmedWork) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -169,14 +161,28 @@ function AmazonReviewSession({
     const controller = new AbortController();
     activeRun.current = controller;
     const source = 'source' in data && data.source === 'pdf' ? 'pdf' : 'zip';
+    const registerScope = getAmazonRegisterScope(
+      selected ? transactions(accountId) : query,
+      showReconciled,
+    );
+    const reviewScope: AmazonReviewScope = selected
+      ? {
+          mode: 'checked',
+          accountId: accountId ?? null,
+          showReconciled,
+          checkedIds: selectedIds,
+        }
+      : {
+          mode: 'register',
+          accountId: accountId ?? null,
+          showReconciled,
+          filters: registerScope.serialize().filterExpressions,
+        };
     setStage({ status: 'matching', filename, source });
     try {
       const { rows, unmatchedAvailableOrderCount } =
         await findAmazonRegisterMatches({
-          scope: getAmazonRegisterScope(
-            selected ? transactions(accountId) : query,
-            showReconciled,
-          ),
+          scope: registerScope,
           selectedIds,
           data,
           currency,
@@ -189,6 +195,7 @@ function AmazonReviewSession({
           rows,
           source,
           currency,
+          scope: reviewScope,
           unmatchedAvailableOrderCount,
         });
       }
@@ -217,12 +224,17 @@ function AmazonReviewSession({
       const result = await send('finance/amazon-attachments-apply', {
         selections: confirmation.entries,
         token,
+        scope: stage.scope,
       });
       if (result.status !== 'applied') {
         setApplyError(
-          t(
-            'The selection is stale or conflicts with existing Amazon details. No transactions were changed. Return to Accounts and start a new review.',
-          ),
+          result.status === 'unsupported-scope'
+            ? t(
+                'This register filter cannot be safely rechecked. No transactions were changed. Clear the filter or select the desired rows before starting Amazon Review again.',
+              )
+            : t(
+                'The selection is stale or conflicts with existing Amazon details. No transactions were changed. Return to Accounts and start a new review.',
+              ),
         );
         return;
       }
@@ -434,33 +446,29 @@ function AmazonReviewSession({
           (stage.rows.length ? (
             <AmazonMatchReview
               rows={stage.rows}
-              onPreviewSelected={
-                stage.source === 'pdf' ? setPdfPreview : undefined
-              }
-              onAttachSelected={
-                stage.source === 'pdf'
-                  ? undefined
-                  : ({ selectedIds: ids, entries, hiddenCount }) => {
-                      if (entries.length > maxAmazonAttachmentBatchSize) {
-                        setApplyError(
-                          t(
-                            'Select 1,000 or fewer transactions at a time. Deselect some and attach them in another batch.',
-                          ),
-                        );
-                        return;
-                      }
-                      if (entries.length !== ids.length) {
-                        setApplyError(
-                          t(
-                            'Some selections are unavailable. Start a new review.',
-                          ),
-                        );
-                        return;
-                      }
-                      setApplyError('');
-                      setConfirmation({ entries, hiddenCount });
-                    }
-              }
+              source={stage.source}
+              onAttachSelected={({
+                selectedIds: ids,
+                entries,
+                hiddenCount,
+              }) => {
+                if (entries.length > maxAmazonAttachmentBatchSize) {
+                  setApplyError(
+                    t(
+                      'Select 1,000 or fewer transactions at a time. Deselect some and attach them in another batch.',
+                    ),
+                  );
+                  return;
+                }
+                if (entries.length !== ids.length) {
+                  setApplyError(
+                    t('Some selections are unavailable. Start a new review.'),
+                  );
+                  return;
+                }
+                setApplyError('');
+                setConfirmation({ entries, hiddenCount });
+              }}
             />
           ) : (
             <View style={{ gap: 12 }}>
@@ -652,65 +660,6 @@ function AmazonReviewSession({
                   <Trans>Discard review</Trans>
                 </Button>
               </View>
-            </Dialog>
-          </Modal>
-        </ModalOverlay>
-      )}
-      {pdfPreview && stage?.status === 'results' && (
-        <ModalOverlay
-          isOpen
-          onOpenChange={open => {
-            if (!open) setPdfPreview(undefined);
-          }}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 3000,
-            display: 'grid',
-            placeItems: 'center',
-            backgroundColor: `color-mix(in srgb, ${theme.pageBackground} 70%, transparent)`,
-          }}
-        >
-          <Modal isDismissable>
-            <Dialog
-              aria-label={t('Review selected PDF matches')}
-              style={{
-                backgroundColor: theme.modalBackground,
-                color: theme.pageText,
-                borderRadius: 8,
-                padding: 20,
-                maxWidth: 'min(480px, 90vw)',
-              }}
-            >
-              <h2>
-                <Trans>Review selected PDF matches</Trans>
-              </h2>
-              <p>
-                {t('New attachments: {{count}}', {
-                  count: pdfPreview.selectedIds.length - pdfReplacementCount,
-                })}
-              </p>
-              <p>
-                {t('Replacements: {{count}}', { count: pdfReplacementCount })}
-              </p>
-              <p>
-                {t(
-                  'Total transactions: {{count}} · Hidden by filters: {{hidden}}',
-                  {
-                    count: pdfPreview.selectedIds.length,
-                    hidden: pdfPreview.hiddenCount,
-                  },
-                )}
-              </p>
-              <p>
-                <Trans>
-                  PDF attachment saving is not available yet. No transactions
-                  have been changed.
-                </Trans>
-              </p>
-              <Button onPress={() => setPdfPreview(undefined)}>
-                <Trans>Keep reviewing</Trans>
-              </Button>
             </Dialog>
           </Modal>
         </ModalOverlay>

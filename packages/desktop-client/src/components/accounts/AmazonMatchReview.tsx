@@ -21,6 +21,7 @@ export type AmazonReviewSelection = {
 
 type AmazonMatchReviewProps = {
   rows: readonly AmazonReviewRow[];
+  source?: 'pdf' | 'zip';
   onSelectionChange?: (selection: AmazonReviewSelection) => void;
   onPreviewSelected?: (selection: AmazonReviewSelection) => void;
   onAttachSelected?: (
@@ -57,6 +58,7 @@ export function AmazonMatchReview({
   onSelectionChange,
   onAttachSelected,
   onPreviewSelected,
+  source = 'zip',
 }: AmazonMatchReviewProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage;
@@ -78,6 +80,9 @@ export function AmazonMatchReview({
   const [choices, setChoices] = useState<
     ReadonlyMap<string, AmazonReviewOption>
   >(() => new Map());
+  const [approvedMismatches, setApprovedMismatches] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
 
   function selectedOption(row: AmazonReviewRow) {
     return choices.get(row.id) ?? (canSelect(row) ? row.options[0] : undefined);
@@ -95,8 +100,18 @@ export function AmazonMatchReview({
     const owners = reservations.get(optionKey(option));
     return Boolean(owners && (owners.size > 1 || !owners.has(transactionId)));
   }
-  function choose(row: AmazonReviewRow, option?: AmazonReviewOption) {
+  function choose(
+    row: AmazonReviewRow,
+    option?: AmazonReviewOption,
+    approvedMismatch = false,
+  ) {
     if (option && isReserved(option, row.id)) return;
+    setApprovedMismatches(previous => {
+      const next = new Set(previous);
+      if (option && approvedMismatch) next.add(row.id);
+      else next.delete(row.id);
+      return next;
+    });
     setChoices(previous => {
       const next = new Map(previous);
       if (option) next.set(row.id, option);
@@ -442,7 +457,9 @@ export function AmazonMatchReview({
                           row={row}
                           selected={choice}
                           isReserved={option => isReserved(option, row.id)}
-                          onChoose={option => choose(row, option)}
+                          onChoose={(option, approvedMismatch) =>
+                            choose(row, option, approvedMismatch)
+                          }
                         />
                       </td>
                     </tr>
@@ -526,6 +543,7 @@ export function AmazonMatchReview({
           isDisabled={!selectedIds.length}
           onPress={() => {
             setChoices(new Map());
+            setApprovedMismatches(new Set());
             setDeselected(values => new Set([...values, ...selectedIds]));
           }}
         >
@@ -547,6 +565,7 @@ export function AmazonMatchReview({
               const option = selectedOption(row);
               if (!option || !row.snapshot || deselected.has(row.id)) return [];
               if (
+                source !== 'pdf' &&
                 option.kind === 'purchase' &&
                 (!option.lineTotals ||
                   option.lineTotals.length !== option.products.length ||
@@ -566,29 +585,50 @@ export function AmazonMatchReview({
                   maximumFractionDigits: getDecimalPlaces(row.currency),
                 }).format(amount / 10 ** getDecimalPlaces(row.currency));
               const details =
-                option.kind === 'purchase'
+                option.kind === 'purchase' && source === 'pdf'
                   ? {
                       kind: 'purchase' as const,
+                      source: 'pdf' as const,
                       orderId: option.orderId,
-                      items: option.products.map((productName, index) => ({
-                        productName,
-                        lineTotal: format(
-                          Number(option.lineTotals?.[index]) *
-                            10 ** getDecimalPlaces(row.currency),
-                        ),
-                      })),
+                      productText: amazonReviewProductText(option),
+                      amount: option.amount,
+                      date: option.date,
+                      currency: option.currency ?? row.currency,
+                      ...(approvedMismatches.has(row.id)
+                        ? {
+                            mismatchApproval: {
+                              transactionId: row.id,
+                              orderId: option.orderId,
+                              bankAmount: Math.abs(row.amount),
+                              orderAmount: option.amount,
+                              currency: option.currency ?? row.currency,
+                            },
+                          }
+                        : {}),
                     }
-                  : {
-                      kind: 'refund' as const,
-                      orderId: option.orderId,
-                      refundAmount: format(option.amount),
-                      originalItems: option.products,
-                      identity: {
-                        date: option.refundDate!,
-                        currency: option.currency!,
-                        amount: option.amount,
-                      },
-                    };
+                  : option.kind === 'purchase'
+                    ? {
+                        kind: 'purchase' as const,
+                        orderId: option.orderId,
+                        items: option.products.map((productName, index) => ({
+                          productName,
+                          lineTotal: format(
+                            Number(option.lineTotals?.[index]) *
+                              10 ** getDecimalPlaces(row.currency),
+                          ),
+                        })),
+                      }
+                    : {
+                        kind: 'refund' as const,
+                        orderId: option.orderId,
+                        refundAmount: format(option.amount),
+                        originalItems: option.products,
+                        identity: {
+                          date: option.refundDate!,
+                          currency: option.currency!,
+                          amount: option.amount,
+                        },
+                      };
               return [
                 {
                   snapshot: row.snapshot,
