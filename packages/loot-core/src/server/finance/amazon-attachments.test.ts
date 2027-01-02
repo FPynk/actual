@@ -7,6 +7,12 @@ import { clearUndo, redo, undo, withUndo } from '#server/undo';
 import { app } from './app';
 
 const token = 'synthetic-batch-token-123';
+const scope = {
+  mode: 'register' as const,
+  accountId: null,
+  showReconciled: true,
+  filters: [],
+};
 const selection = (id: string, orderId: string) => ({
   snapshot: {
     id,
@@ -21,6 +27,19 @@ const selection = (id: string, orderId: string) => ({
     kind: 'purchase' as const,
     orderId,
     items: [{ productName: 'Synthetic item', lineTotal: '$5.00' }],
+  },
+  replace: false,
+});
+const pdfSelection = (id: string, orderId: string) => ({
+  snapshot: selection(id, orderId).snapshot,
+  details: {
+    kind: 'purchase' as const,
+    source: 'pdf' as const,
+    orderId,
+    productText: ['Synthetic product'],
+    amount: 500,
+    date: '2026-12-01',
+    currency: 'USD',
   },
   replace: false,
 });
@@ -45,6 +64,7 @@ beforeEach(async () => {
 test('applies one batch and only undoes it when it is the latest operation', async () => {
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [
         selection('one', 'order-one'),
@@ -74,6 +94,7 @@ test('rejects a stale or duplicate batch without writing any notes', async () =>
   changed.snapshot.notes = 'stale';
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [selection('one', 'order-one'), changed],
     }),
@@ -81,11 +102,307 @@ test('rejects a stale or duplicate batch without writing any notes', async () =>
   expect((await db.getTransaction('one')).notes).toBe('personal');
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [selection('one', 'same'), selection('two', 'same')],
     }),
   ).toEqual({ status: 'conflict' });
   expect((await db.getTransaction('two')).notes).toBe('personal');
+});
+
+test('PDF batch is atomic when a second transaction snapshot is stale', async () => {
+  const first = pdfSelection('one', '111-1111111-1111111');
+  const second = pdfSelection('two', '222-2222222-2222222');
+  second.snapshot.notes = 'stale';
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token,
+      selections: [first, second],
+    }),
+  ).toEqual({ status: 'stale' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+  expect((await db.getTransaction('two')).notes).toBe('personal');
+});
+
+test('rechecks checked IDs and register filters before writing any PDF notes', async () => {
+  const first = pdfSelection('one', '111-1111111-1111111');
+  const second = pdfSelection('two', '222-2222222-2222222');
+  const checked = {
+    mode: 'checked' as const,
+    accountId: 'checking',
+    showReconciled: true,
+    checkedIds: ['one'],
+  };
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      scope: checked,
+      selections: [first, second],
+    }),
+  ).toEqual({ status: 'stale' });
+  await runMutator(() => db.updateTransaction({ id: 'two', reconciled: true }));
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      scope: { ...scope, showReconciled: false },
+      selections: [first, second],
+    }),
+  ).toEqual({ status: 'stale' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+  expect((await db.getTransaction('two')).notes).toBe('personal');
+});
+
+test('rejects unsupported scope filters rather than writing outside the review scope', async () => {
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      scope: { ...scope, filters: [{ $unknown: { amount: 500 } }] },
+      selections: [pdfSelection('one', '111-1111111-1111111')],
+    }),
+  ).toEqual({ status: 'unsupported-scope' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test('rejects a scope filter with multiple comparisons in one condition', async () => {
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      scope: { ...scope, filters: [{ amount: { $gte: -1000, $lte: -600 } }] },
+      selections: [pdfSelection('one', '111-1111111-1111111')],
+    }),
+  ).toEqual({ status: 'unsupported-scope' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test.each([
+  { account: { $eq: '$account' } },
+  { account: { $oneof: ['checking', "other' OR 1=1 --"] } },
+  { amount: { $transform: { $idiv: ['$', 0] }, $eq: 1 } },
+])('rejects unsafe scope expressions without writing: %j', async filter => {
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      scope: { ...scope, filters: [filter] },
+      selections: [pdfSelection('one', '111-1111111-1111111')],
+    }),
+  ).toEqual({ status: 'unsupported-scope' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test('rejects an empty PDF currency', async () => {
+  const entry = pdfSelection('one', '111-1111111-1111111');
+  entry.details.currency = '';
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      scope,
+      selections: [entry],
+    }),
+  ).toEqual({ status: 'invalid' });
+});
+
+test('rechecks a related category name in the original register search', async () => {
+  await db.insertCategoryGroup({ id: 'group', name: 'Expenses', is_income: 0 });
+  await db.insertCategory({
+    id: 'category',
+    name: 'Original category',
+    cat_group: 'group',
+    is_income: 0,
+  });
+  await runMutator(() =>
+    db.updateTransaction({ id: 'one', category: 'category' }),
+  );
+  await runMutator(() =>
+    db.updateCategory({
+      id: 'category',
+      name: 'Renamed category',
+      cat_group: 'group',
+      is_income: 0,
+    }),
+  );
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      token,
+      scope: {
+        ...scope,
+        filters: [{ 'category.name': { $like: '%Original%' } }],
+      },
+      selections: [pdfSelection('one', '111-1111111-1111111')],
+    }),
+  ).toEqual({ status: 'stale' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test('PDF batch saves names-only notes and exactly supports undo and redo', async () => {
+  const first = pdfSelection('one', '111-1111111-1111111');
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token,
+      selections: [first],
+    }),
+  ).toEqual({ status: 'applied', count: 1 });
+  const saved = (await db.getTransaction('one')).notes;
+  expect(saved).toContain('personal\n\n[Amazon Order: 111-1111111-1111111]');
+  expect(saved).toContain(
+    'Source: Order history PDF\nProduct text:\n  > Synthetic product',
+  );
+  await runMutator(() => undo());
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toBe(saved);
+});
+
+test('rejects an amount mismatch without approval bound to the selected order and transaction', async () => {
+  const entry = pdfSelection('one', '111-1111111-1111111');
+  entry.details.amount = 600;
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token,
+      selections: [entry],
+    }),
+  ).toEqual({ status: 'invalid' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test('accepts an explicit amount mismatch only for the approved transaction and order', async () => {
+  const entry = pdfSelection('one', '111-1111111-1111111');
+  const mismatchApproval = {
+    transactionId: 'one',
+    orderId: entry.details.orderId,
+    bankAmount: 500,
+    orderAmount: 600,
+    currency: 'USD',
+  };
+  const approved = {
+    ...entry,
+    details: { ...entry.details, amount: 600, mismatchApproval },
+  };
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token,
+      selections: [
+        {
+          ...approved,
+          details: {
+            ...approved.details,
+            mismatchApproval: { ...mismatchApproval, transactionId: 'two' },
+          },
+        },
+      ],
+    }),
+  ).toEqual({ status: 'invalid' });
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token,
+      selections: [approved],
+    }),
+  ).toEqual({ status: 'applied', count: 1 });
+});
+
+test('rejects PDF selections when the budget currency changed', async () => {
+  await runMutator(() =>
+    db.update('preferences', { id: 'defaultCurrencyCode', value: 'CAD' }),
+  );
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token,
+      selections: [pdfSelection('one', '111-1111111-1111111')],
+    }),
+  ).toEqual({ status: 'stale' });
+  expect((await db.getTransaction('one')).notes).toBe('personal');
+});
+
+test('PDF cannot replace a priced order even when the source label was edited', async () => {
+  const entry = pdfSelection('one', '111-1111111-1111111');
+  const existing =
+    'personal\n\n[Amazon Order: 111-1111111-1111111]\nSource: Order history PDF\nProduct text:\n  > Synthetic item ($5.00)\n[/Amazon]';
+  await runMutator(() => db.updateTransaction({ id: 'one', notes: existing }));
+  entry.snapshot.notes = existing;
+  entry.replace = true;
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token,
+      selections: [entry],
+    }),
+  ).toEqual({ status: 'conflict' });
+  expect((await db.getTransaction('one')).notes).toBe(existing);
+});
+
+test('ZIP cannot replace an unknown same-order block', async () => {
+  const entry = selection('one', 'order-one');
+  const existing =
+    'personal\n\n[Amazon Order: order-one]\nUnknown details\n[/Amazon]';
+  await runMutator(() => db.updateTransaction({ id: 'one', notes: existing }));
+  entry.snapshot.notes = existing;
+  entry.replace = true;
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token,
+      selections: [entry],
+    }),
+  ).toEqual({ status: 'conflict' });
+  expect((await db.getTransaction('one')).notes).toBe(existing);
+});
+
+test.each(['not a price', 'unknown) ($5.00'])(
+  'ZIP cannot replace a PDF block with an unrecognized price: %s',
+  async lineTotal => {
+    const entry = selection('one', '111-1111111-1111111');
+    const existing =
+      'personal\n\n[Amazon Order: 111-1111111-1111111]\nSource: Order history PDF\nProduct text:\n  > Synthetic item\n[/Amazon]';
+    await runMutator(() =>
+      db.updateTransaction({ id: 'one', notes: existing }),
+    );
+    entry.snapshot.notes = existing;
+    entry.details.items[0].lineTotal = lineTotal;
+    entry.replace = true;
+    expect(
+      await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        scope,
+        token,
+        selections: [entry],
+      }),
+    ).toEqual({ status: 'invalid' });
+    expect((await db.getTransaction('one')).notes).toBe(existing);
+  },
+);
+
+test('ZIP can upgrade PDF details and undo back to the exact PDF notes', async () => {
+  const pdf = pdfSelection('one', '111-1111111-1111111');
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token,
+      selections: [pdf],
+    }),
+  ).toEqual({ status: 'applied', count: 1 });
+  const original = (await db.getTransaction('one')).notes;
+  const zip = selection('one', pdf.details.orderId);
+  zip.snapshot.notes = original;
+  zip.replace = true;
+  expect(
+    await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
+      token: 'synthetic-upgrade-token',
+      selections: [zip],
+    }),
+  ).toEqual({ status: 'applied', count: 1 });
+  const upgraded = (await db.getTransaction('one')).notes;
+  expect(upgraded).toContain('personal\n\n[Amazon Order: 111-1111111-1111111]');
+  expect(upgraded).toContain('Synthetic item ($5.00)');
+  expect(upgraded).not.toContain('Source: Order history PDF');
+  await runMutator(() => undo());
+  expect((await db.getTransaction('one')).notes).toBe(original);
+  await runMutator(() => redo());
+  expect((await db.getTransaction('one')).notes).toBe(upgraded);
 });
 
 test('rejects an oversized attachment batch without writing notes', async () => {
@@ -94,6 +411,7 @@ test('rejects an oversized attachment batch without writing notes', async () => 
   );
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections,
     }),
@@ -112,6 +430,7 @@ test('discards all pending changes if a write fails', async () => {
   try {
     await expect(
       runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        scope,
         token,
         selections: [
           selection('one', 'order-one'),
@@ -141,6 +460,7 @@ test('a failed Amazon batch preserves unrelated redo history', async () => {
   try {
     await expect(
       runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        scope,
         token,
         selections: [
           selection('one', 'order-one'),
@@ -158,10 +478,12 @@ test('a failed Amazon batch preserves unrelated redo history', async () => {
 
 test('does not undo a later unrelated operation', async () => {
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token,
     selections: [selection('one', 'order-one')],
   });
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token: 'other-batch-token-456',
     selections: [selection('two', 'order-two')],
   });
@@ -175,6 +497,7 @@ test('does not undo a later unrelated operation', async () => {
 
 test('refuses undo if a newer non-undoable notes edit was received', async () => {
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token,
     selections: [selection('one', 'order-one')],
   });
@@ -194,6 +517,7 @@ test('normal Undo skips stale Amazon history without overwriting notes or blocki
     withUndo(() => db.updateTransaction({ id: 'two', notes: 'earlier edit' })),
   );
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token,
     selections: [selection('one', 'order-one')],
   });
@@ -216,12 +540,14 @@ test('skipping a stale Amazon Undo preserves later redo history', async () => {
     withUndo(() => db.updateTransaction({ id: 'two', notes: 'earlier edit' })),
   );
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token,
     selections: [selection('one', 'order-one')],
   });
   const later = selection('two', 'order-two');
   later.snapshot.notes = 'earlier edit';
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token: 'later-batch-token-123',
     selections: [later],
   });
@@ -239,6 +565,7 @@ test('skipping a stale Amazon Undo preserves later redo history', async () => {
 
 test('normal Redo skips newer notes without overwriting them', async () => {
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token,
     selections: [selection('one', 'order-one')],
   });
@@ -252,6 +579,7 @@ test('normal Redo skips newer notes without overwriting them', async () => {
 
 test('normal Redo skips an order attached elsewhere', async () => {
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token,
     selections: [selection('one', 'order-one')],
   });
@@ -268,6 +596,7 @@ test('normal Redo skips an order attached elsewhere', async () => {
 
 test('normal Undo and Redo restore an unchanged Amazon batch', async () => {
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token,
     selections: [selection('one', 'order-one')],
   });
@@ -283,6 +612,7 @@ test.each(['undo', 'redo'] as const)(
   'a failed Amazon %s write can be retried without losing history',
   async direction => {
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [selection('one', 'order-one')],
     });
@@ -310,6 +640,7 @@ test.each(['undo', 'redo'] as const)(
 
 test('an error after the Amazon undo write does not rewind the history cursor', async () => {
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token,
     selections: [selection('one', 'order-one')],
   });
@@ -347,6 +678,7 @@ test.each([
   async (_field, change) => {
     await db.insertAccount({ id: 'other', name: 'Other' });
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [
         selection('one', 'order-one'),
@@ -363,6 +695,7 @@ test.each([
 
 test('normal Redo skips a batch when the payee name changed', async () => {
   await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+    scope,
     token,
     selections: [selection('one', 'order-one')],
   });
@@ -387,6 +720,7 @@ test('rejects a replacement that changes the attached order identity', async () 
   replacement.replace = true;
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [replacement],
     }),
@@ -406,6 +740,7 @@ test('rejects an order attached in another account and a changed payee name', as
   });
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [selection('one', 'order-one')],
     }),
@@ -413,6 +748,7 @@ test('rejects an order attached in another account and a changed payee name', as
   await db.updatePayee({ id: 'amazon', name: 'Different merchant' });
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [selection('one', 'unattached')],
     }),
@@ -442,6 +778,7 @@ test.each([
     });
     expect(
       await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        scope,
         token,
         selections: [selection('one', orderId)],
       }),
@@ -466,6 +803,7 @@ test.each([']', ''])(
     });
     expect(
       await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+        scope,
         token,
         selections: [selection('one', '112-0000000-0000001')],
       }),
@@ -492,6 +830,7 @@ test('rejects duplicate refund identity in one batch', async () => {
   });
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [refund('one'), refund('two')],
     }),
@@ -518,6 +857,7 @@ test('prevents a refund being attached to another account across reviews and red
   });
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [refund('one', 'checking')],
     }),
@@ -527,6 +867,7 @@ test('prevents a refund being attached to another account across reviews and red
   );
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token: 'another-batch-token',
       selections: [refund('two', 'other')],
     }),
@@ -566,6 +907,7 @@ test('allows distinct refund dates for one order, but blocks legacy unknown iden
   };
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [refund],
     }),
@@ -579,6 +921,7 @@ test('allows distinct refund dates for one order, but blocks legacy unknown iden
   );
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [refund],
     }),
@@ -604,6 +947,7 @@ test('does not replace an attached refund with a different refund from the same 
   };
   expect(
     await runHandler(app.handlers['finance/amazon-attachments-apply'], {
+      scope,
       token,
       selections: [refund],
     }),

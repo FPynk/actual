@@ -1,6 +1,15 @@
 import { currencies, getCurrency, getDecimalPlaces } from './currencies';
+import type { ObjectExpression } from './query';
 
 export const maxAmazonAttachmentBatchSize = 1000;
+
+export type AmazonReviewScope = {
+  accountId: string | null;
+  showReconciled: boolean;
+} & (
+  | { mode: 'checked'; checkedIds: readonly string[] }
+  | { mode: 'register'; filters: readonly ObjectExpression[] }
+);
 
 export type AmazonRefundIdentity = {
   date: string;
@@ -11,8 +20,25 @@ export type AmazonRefundIdentity = {
 export type AmazonNoteDetails =
   | {
       kind: 'purchase';
+      source?: 'zip';
       orderId: string;
       items: readonly { productName: string; lineTotal: string }[];
+    }
+  | {
+      kind: 'purchase';
+      source: 'pdf';
+      orderId: string;
+      productText: readonly string[];
+      amount: number;
+      date: string;
+      currency: string;
+      mismatchApproval?: {
+        transactionId: string;
+        orderId: string;
+        bankAmount: number;
+        orderAmount: number;
+        currency: string;
+      };
     }
   | {
       kind: 'refund';
@@ -238,6 +264,7 @@ export function formatAmazonNoteBlock(
     return null;
   }
   if (details.kind === 'purchase') {
+    if (details.source === 'pdf') return formatAmazonPdfNoteBlock(details);
     if (
       !details.items.length ||
       details.items.some(
@@ -437,6 +464,18 @@ function isGeneratedPricedPurchase(block: AmazonNoteBlock): boolean {
   });
 }
 
+export function isValidAmazonZipPurchase(
+  details: Extract<AmazonNoteDetails, { kind: 'purchase'; source?: 'zip' }>,
+): boolean {
+  if (details.items.some(item => /[()]/.test(item.lineTotal))) return false;
+  const formatted = formatAmazonNoteBlock(details);
+  if (!formatted) return false;
+  const parsed = parseAmazonNotes(formatted);
+  return (
+    parsed.status === 'attached' && isGeneratedPricedPurchase(parsed.block)
+  );
+}
+
 export function canReplaceAmazonPurchaseWithZip(
   notes: string | null | undefined,
   orderId: string,
@@ -512,7 +551,7 @@ export function planAmazonPdfNotePreview(
 
 export function planAmazonNoteUpdate(
   notes: string | null | undefined,
-  details: AmazonNoteDetails,
+  details: Exclude<AmazonNoteDetails, { kind: 'purchase'; source: 'pdf' }>,
 ): AmazonNoteUpdate {
   const currentNotes = notes ?? '';
   const parsed = parseAmazonNotes(currentNotes);

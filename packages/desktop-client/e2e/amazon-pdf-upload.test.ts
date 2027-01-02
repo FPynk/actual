@@ -6,7 +6,7 @@ import { addE2EInitScripts, expect, test } from './fixtures';
 import { ConfigurationPage } from './page-models/configuration-page';
 import { Navigation } from './page-models/navigation';
 
-test('stages a synthetic PDF and reviews its page-break text without saving', async ({
+test('reviews and attaches synthetic PDF page-break text with undo', async ({
   browser,
 }) => {
   const video = process.env.AMAZON_DEMO_VIDEO === '1';
@@ -162,31 +162,34 @@ test('stages a synthetic PDF and reviews its page-break text without saving', as
       page.getByText(/available orders have no suggested transaction/),
     ).toBeVisible();
     await expect(page.getByText('continuation Variant')).toBeVisible();
-    await expect(
-      page.getByText(/Attachment saving is not available yet/),
-    ).toBeVisible();
-    await page.getByRole('button', { name: 'Review selected (1)' }).click();
+    await page.getByRole('button', { name: 'Attach selected (1)' }).click();
     const selectionPreview = page.getByRole('dialog', {
-      name: 'Review selected PDF matches',
+      name: 'Confirm Amazon attachments',
     });
     await expect(selectionPreview).toContainText('Total transactions: 1');
-    await expect(selectionPreview).toContainText(
-      'No transactions have been changed.',
-    );
     await pause();
+    const readNotes = async () =>
+      page.evaluate(async () => {
+        const { data } = await window.$query(
+          window
+            .$q('transactions')
+            .filter({ notes: { $like: 'Synthetic PDF demo%' } })
+            .select(['notes']),
+        );
+        return data[0]?.notes;
+      });
+    expect(await readNotes()).toBe('Synthetic PDF demo');
     await selectionPreview
-      .getByRole('button', { name: 'Keep reviewing' })
+      .getByRole('button', { name: 'Confirm attachments' })
       .click();
-    const notes = await page.evaluate(async () => {
-      const { data } = await window.$query(
-        window
-          .$q('transactions')
-          .filter({ notes: { $like: 'Synthetic PDF demo%' } })
-          .select(['notes']),
-      );
-      return data[0]?.notes;
-    });
-    expect(notes).toBe('Synthetic PDF demo');
+    await expect(page.getByText('1 transactions updated.')).toBeVisible();
+    const notes = await readNotes();
+    expect(notes).toContain('Source: Order history PDF');
+    expect(notes).toContain('Item 04 Variant');
+    expect(notes).toContain('continuation Variant');
+    await pause();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(readNotes).toBe('Synthetic PDF demo');
     await pause();
   } finally {
     await context.close();

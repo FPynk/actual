@@ -18,7 +18,7 @@ export function AmazonReviewResolution({
   row: AmazonReviewRow;
   selected?: AmazonReviewOption;
   isReserved: (option: AmazonReviewOption) => boolean;
-  onChoose: (option?: AmazonReviewOption) => void;
+  onChoose: (option?: AmazonReviewOption, approvedMismatch?: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
   const [query, setQuery] = useState('');
@@ -170,7 +170,7 @@ export function AmazonReviewResolution({
                   variant="primary"
                   isDisabled={isReserved(warning)}
                   onPress={() => {
-                    onChoose(warning);
+                    onChoose(warning, true);
                     setWarning(undefined);
                   }}
                 >
@@ -425,7 +425,7 @@ export function AmazonReviewResolution({
                 variant="primary"
                 isDisabled={isReserved(warning)}
                 onPress={() => {
-                  onChoose(warning);
+                  onChoose(warning, !warning.unknownDestination);
                   setWarning(undefined);
                 }}
               >

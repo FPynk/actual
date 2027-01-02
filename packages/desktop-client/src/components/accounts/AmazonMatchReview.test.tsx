@@ -75,6 +75,72 @@ const rows: AmazonReviewRow[] = [
   },
 ];
 
+test('builds a structured PDF selection preserving multiple page breaks without sending the file', async () => {
+  const user = userEvent.setup();
+  const onAttachSelected = vi.fn();
+  const snapshot = {
+    id: 'kitchen',
+    account: 'checking',
+    date: '2026-12-01',
+    amount: -5311,
+    payee: 'amazon',
+    payeeName: 'Amazon',
+    notes: 'personal',
+  };
+  render(
+    <AmazonMatchReview
+      source="pdf"
+      onAttachSelected={onAttachSelected}
+      rows={[
+        {
+          ...rows[0],
+          snapshot,
+          options: [
+            {
+              ...kitchen,
+              orderId: '111-1111111-1111111',
+              currency: 'USD',
+              products: ['First', 'Middle', 'Last'],
+              unsegmentedProductText: [
+                { productIndex: 1, before: 'Before 1', after: 'After 1' },
+                { productIndex: 2, before: 'Before 2', after: 'After 2' },
+              ],
+            },
+          ],
+        },
+      ]}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Attach selected (1)' }));
+  expect(onAttachSelected).toHaveBeenCalledWith({
+    selectedIds: ['kitchen'],
+    hiddenCount: 0,
+    entries: [
+      {
+        snapshot,
+        replace: false,
+        details: {
+          kind: 'purchase',
+          source: 'pdf',
+          orderId: '111-1111111-1111111',
+          amount: 5311,
+          date: '2026-12-01',
+          currency: 'USD',
+          productText: [
+            'First',
+            'Before 1',
+            'After 1',
+            'Middle',
+            'Before 2',
+            'After 2',
+            'Last',
+          ],
+        },
+      },
+    ],
+  });
+});
+
 test('shows PDF order text in source order and formats Actual amounts for yen', () => {
   render(
     <AmazonMatchReview
@@ -462,6 +528,50 @@ test('requires explicit approval for a manual amount mismatch and preserves the 
   expect(onSelectionChange).toHaveBeenLastCalledWith({
     selectedIds: ['unmatched'],
     hiddenCount: 0,
+  });
+});
+
+test('binds PDF mismatch approval to the selected transaction and order', async () => {
+  const user = userEvent.setup();
+  const onAttachSelected = vi.fn();
+  const snapshot = {
+    id: 'unmatched',
+    account: 'checking',
+    date: '2026-11-28',
+    amount: -900,
+    payee: 'amazon',
+    payeeName: 'Amazon',
+    notes: null,
+  };
+  const option = {
+    ...charger,
+    orderId: '111-1111111-1111111',
+    currency: 'USD',
+  };
+  render(
+    <AmazonMatchReview
+      source="pdf"
+      onAttachSelected={onAttachSelected}
+      rows={[{ ...rows[3], snapshot, manualOptions: [option] }]}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Unmatched 1' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Search Amazon orders' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  await user.click(
+    screen.getByRole('button', { name: 'Use this order anyway' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Attach selected (1)' }));
+  expect(
+    onAttachSelected.mock.calls[0][0].entries[0].details.mismatchApproval,
+  ).toEqual({
+    transactionId: 'unmatched',
+    orderId: option.orderId,
+    bankAmount: 900,
+    orderAmount: 1899,
+    currency: 'USD',
   });
 });
 
